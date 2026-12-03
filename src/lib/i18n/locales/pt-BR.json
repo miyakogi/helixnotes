@@ -614,6 +614,8 @@
   "ui.show_link_arrows": "Mostrar setas dos links",
   "ui.display_the_arrow_icon_after_external_links": "Mostrar uma seta após links externos",
   "ui.show_line_numbers": "Mostrar números de linha",
+  "ui.typewriter_scrolling": "Rolagem no estilo máquina de escrever",
+  "ui.typewriter_scrolling_description": "Mantém a linha em que você digita perto do centro do editor.",
   "ui.display_line_numbers_in_the_markdown_source_editor": "Mostrar números de linha no editor de código-fonte Markdown",
   "ui.open_notes_in_view_mode": "Abrir notas em modo de leitura",
   "ui.notes_open_as_read_only_by_default_click_the_eye_icon_to_switc_df703a": "As notas abrem somente para leitura. Clique no ícone do olho para editar.",

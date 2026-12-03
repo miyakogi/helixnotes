@@ -229,6 +229,8 @@ pub struct AppConfig {
     pub hide_title_in_body: bool,
     #[serde(default)]
     pub show_line_numbers: bool,
+    #[serde(default)]
+    pub typewriter_scrolling: bool,
     #[serde(default = "default_true")]
     pub show_link_arrows: bool,
     #[serde(default = "default_true")]
@@ -393,6 +395,7 @@ impl Default for AppConfig {
             title_mode: "input".to_string(),
             hide_title_in_body: false,
             show_line_numbers: false,
+            typewriter_scrolling: false,
             show_link_arrows: true,
             show_all_notes: true,
             show_quick_access: true,

@@ -186,10 +186,15 @@
 		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
 	});
 	const trashPreview = $derived(isTrashedNote($activeNotePath, $appConfig?.active_vault));
+	const typewriterScrolling = $derived($appConfig?.typewriter_scrolling ?? false);
+	let typewriterFrame = 0;
 	// CM retains an immutable document; edits never bind a full source string to Svelte.
 	const source = new SourceController((changes, edited) => {
 		noteSearchAnchor = changes.mapPos(Math.min(noteSearchAnchor, changes.length));
-		if (edited) markEdited();
+		if (edited) {
+			markEdited();
+			if ($sourceMode && source.view?.hasFocus) scheduleTypewriterScroll();
+		}
 		scheduleCounts();
 		if (noteSearchOpen) scheduleNoteSearch();
 		if ($sourceMode && showOutline && outlineOrigin && isOriginCurrent(outlineOrigin)) {
@@ -3544,6 +3549,41 @@
 		return !externalOperationBusy && !pathMigrationPending && isOriginCurrent(origin) && !!origin.vault && !trashPreview && !$readOnly && !$viewerNote;
 	}
 
+	function scheduleTypewriterScroll() {
+		if (!typewriterScrolling || isLoadingNote || showHistory) return;
+		cancelAnimationFrame(typewriterFrame);
+		const origin = captureOrigin();
+		// Measure after the editor has reconciled the DOM and performed its own caret scroll.
+		typewriterFrame = requestAnimationFrame(() => {
+			typewriterFrame = 0;
+			if (!typewriterScrolling || showHistory || !canInsert(origin)) return;
+			const sourceView = origin.sourceMode ? source.view : null;
+			const richView = origin.sourceMode ? null : origin.surface?.view;
+			let scroller: HTMLElement | null;
+			let caret: { top: number; bottom: number } | null;
+			if (sourceView?.hasFocus && sourceView.state.selection.main.empty) {
+				const selection = sourceView.state.selection.main;
+				scroller = sourceView.scrollDOM;
+				caret = sourceView.coordsAtPos(selection.head, selection.assoc || 1);
+			} else if (richView?.hasFocus() && richView.state.selection.empty) {
+				scroller = richView.dom.closest<HTMLElement>('.editor-body');
+				caret = richView.coordsAtPos(richView.state.selection.head);
+			} else {
+				return;
+			}
+			if (!scroller || !caret) return;
+			const bounds = scroller.getBoundingClientRect();
+			const viewport = window.visualViewport;
+			const viewportTop = viewport?.offsetTop ?? 0;
+			const top = Math.max(bounds.top, viewportTop);
+			const toolbarTop = isMobile ? formattingBar?.getBoundingClientRect().top : undefined;
+			const bottom = Math.min(bounds.bottom, viewportTop + (viewport?.height ?? window.innerHeight), toolbarTop ?? Infinity);
+			if (bottom <= top) return;
+			const offset = (caret.top + caret.bottom - top - bottom) / 2;
+			if (Math.abs(offset) >= 1) scroller.scrollTop += offset;
+		});
+	}
+
 	export function markEdited(): void {
 		saves.markChanged();
 		$editorDirty = true;
@@ -5886,7 +5926,7 @@
 					prevCursorWikiMark = curWikiMark;
 				}
 			},
-			onUpdate: ({ transaction, appendedTransactions }) => {
+			onUpdate: ({ editor: updatedEditor, transaction, appendedTransactions }) => {
 				// setEditable emits update without changing the document.
 				if (!transaction.docChanged && !appendedTransactions.some((tr) => tr.docChanged)) return;
 				if (ignoreNextUpdate) {
@@ -5894,6 +5934,7 @@
 					return;
 				}
 				markEdited();
+				if (!$sourceMode && updatedEditor.view.hasFocus()) scheduleTypewriterScroll();
 				if (showInfo) scheduleCounts();
 			},
 		});
@@ -7650,6 +7691,7 @@
 		editorDisposed = true;
 		if (editorNavigationToken !== null) cancelNoteNavigation(editorNavigationToken);
 		saves.startSession();
+		cancelAnimationFrame(typewriterFrame);
 		cancelCounts();
 		clearOutline();
 		cancelNoteSearchWork();
@@ -8008,7 +8050,9 @@
 <svelte:window onkeydown={handleNoteSearchKey} />
 
 
-<div class="editor-container" class:mobile={isMobile} inert={externalOperationBusy}>
+<div class="editor-container" class:mobile={isMobile} class:typewriter-scrolling={typewriterScrolling}
+	style:--editor-keyboard-height={isMobile && typewriterScrolling ? `${keyboardHeight}px` : undefined}
+	inert={externalOperationBusy}>
 	{#if !$activeNote}
 		<div class="empty-editor">
 			<div class="empty-icon">
@@ -13426,6 +13470,11 @@
 		min-height: 0;
 	}
 
+	.editor-container.mobile.typewriter-scrolling {
+		/* Keep the final line reachable even when the keyboard overlays the layout viewport. */
+		--editor-scroll-past-end: max(65vh, calc(50vh + var(--editor-keyboard-height, 0px) / 2 + 32px));
+	}
+
 	.editor-container.mobile .editor-formatting-bar {
 		position: fixed;
 		bottom: 0;
@@ -13505,7 +13554,7 @@
 	}
 
 	.editor-container.mobile :global(.editor-content) {
-		padding: 8px 16px 220px !important;
+		padding: 8px 16px var(--editor-scroll-past-end, 220px) !important;
 		/* Respect the user's font-size setting; 16px is the default. (issue #100)
 		   Auto-zoom isn't a concern: the viewport sets user-scalable=no. */
 		font-size: var(--editor-font-size, 16px) !important;

@@ -634,6 +634,8 @@
   "ui.show_link_arrows": "Show link arrows",
   "ui.display_the_arrow_icon_after_external_links": "Display the arrow icon after external links",
   "ui.show_line_numbers": "Show line numbers",
+  "ui.typewriter_scrolling": "Typewriter scrolling",
+  "ui.typewriter_scrolling_description": "Keep the line you are typing near the middle of the editor.",
   "ui.display_line_numbers_in_the_markdown_source_editor": "Display line numbers in the markdown source editor",
   "ui.open_notes_in_view_mode": "Open notes in View Mode",
   "ui.notes_open_as_read_only_by_default_click_the_eye_icon_to_switc_df703a": "Notes open as read-only by default. Click the eye icon to switch to editing.",

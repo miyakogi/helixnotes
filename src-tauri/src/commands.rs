@@ -2630,6 +2630,16 @@ pub fn set_new_note_editor_mode(
 }
 
 #[tauri::command]
+pub fn set_typewriter_scrolling(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let mut config = state.config.lock().map_err(|error| error.to_string())?;
+    let mut next = config.clone();
+    next.typewriter_scrolling = enabled;
+    save_app_config(&next)?;
+    *config = next;
+    Ok(())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn set_general_settings(
     state: State<'_, AppState>,

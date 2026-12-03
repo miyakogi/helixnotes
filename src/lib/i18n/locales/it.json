@@ -614,6 +614,8 @@
   "ui.show_link_arrows": "Mostra frecce dei collegamenti",
   "ui.display_the_arrow_icon_after_external_links": "Mostra una freccia dopo i collegamenti esterni",
   "ui.show_line_numbers": "Mostra numeri di riga",
+  "ui.typewriter_scrolling": "Scorrimento in stile macchina da scrivere",
+  "ui.typewriter_scrolling_description": "Mantiene la riga su cui scrivi vicino al centro dell’editor.",
   "ui.display_line_numbers_in_the_markdown_source_editor": "Mostra numeri di riga nell''editor sorgente Markdown",
   "ui.open_notes_in_view_mode": "Apri note in modalità lettura",
   "ui.notes_open_as_read_only_by_default_click_the_eye_icon_to_switc_df703a": "Le note si aprono in sola lettura. Premi l''icona dell''occhio per modificarle.",
