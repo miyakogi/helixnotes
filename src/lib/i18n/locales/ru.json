@@ -381,6 +381,8 @@
   "ui.show_link_arrows": "Показывать стрелки у ссылок",
   "ui.display_the_arrow_icon_after_external_links": "Показывать стрелку после внешних ссылок",
   "ui.show_line_numbers": "Показывать номера строк",
+  "ui.typewriter_scrolling": "Прокрутка в режиме пишущей машинки",
+  "ui.typewriter_scrolling_description": "Удерживает строку с курсором ближе к центру редактора при наборе.",
   "ui.display_line_numbers_in_the_markdown_source_editor": "Показывать номера строк в редакторе исходного текста Markdown",
   "ui.open_notes_in_view_mode": "Открывать заметки для просмотра",
   "ui.notes_open_as_read_only_by_default_click_the_eye_icon_to_switc_df703a": "По умолчанию открывать заметки без редактирования. Нажмите значок глаза, чтобы перейти к редактированию.",

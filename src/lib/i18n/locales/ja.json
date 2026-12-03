@@ -634,6 +634,8 @@
   "ui.show_link_arrows": "リンクの矢印を表示",
   "ui.display_the_arrow_icon_after_external_links": "外部リンクの後ろに矢印アイコンを表示します",
   "ui.show_line_numbers": "行番号を表示",
+  "ui.typewriter_scrolling": "タイプライタースクロール",
+  "ui.typewriter_scrolling_description": "入力中の行をエディターの中央付近に保ちます。",
   "ui.display_line_numbers_in_the_markdown_source_editor": "Markdown ソースエディターに行番号を表示します",
   "ui.open_notes_in_view_mode": "ノートを閲覧モードで開く",
   "ui.notes_open_as_read_only_by_default_click_the_eye_icon_to_switc_df703a": "ノートはデフォルトで読み取り専用で開きます。目のアイコンをクリックすると編集に切り替わります。",

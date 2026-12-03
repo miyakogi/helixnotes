@@ -7,7 +7,7 @@
 	import DailyNoteTemplate from './DailyNoteTemplate.svelte';
 	import NewNoteEditorSetting from './NewNoteEditorSetting.svelte';
 	import { newNoteEditorMode, type EditorMode } from '$lib/editor/mode';
-	import { setNewNoteEditorMode } from '$lib/api';
+	import { setNewNoteEditorMode, setTypewriterScrolling } from '$lib/api';
 	import AiModelPicker from './AiModelPicker.svelte';
 	import { showSettings, syncState, theme, resolvedTheme, appConfig, platformIsMobile, activeVaultConfig, updateAvailable as globalUpdateAvailable, updateObj as globalUpdateObj, installType, settingsTab, vaultReady, androidApkUrl, checkForUpdateMobile, notebookSortMode, isManagedInstall, customThemes } from '$lib/stores/app';
 	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
@@ -959,6 +959,23 @@
 	let showLineNumbers = $state($appConfig?.show_line_numbers ?? false);
 	let showLinkArrows = $state($appConfig?.show_link_arrows ?? true);
 	let defaultViewMode = $state($appConfig?.default_view_mode ?? false);
+	const typewriterScrolling = $derived($appConfig?.typewriter_scrolling ?? false);
+	let savingTypewriterScrolling = $state(false);
+	let typewriterScrollingError = $state('');
+	async function toggleTypewriterScrolling() {
+		if (savingTypewriterScrolling) return;
+		const enabled = !typewriterScrolling;
+		savingTypewriterScrolling = true;
+		typewriterScrollingError = '';
+		try {
+			await setTypewriterScrolling(enabled);
+			appConfig.update(config => config ? { ...config, typewriter_scrolling: enabled } : config);
+		} catch (error) {
+			typewriterScrollingError = String(error);
+		} finally {
+			savingTypewriterScrolling = false;
+		}
+	}
 	const newNoteMode = $derived(newNoteEditorMode($appConfig));
 	async function saveNewNoteMode(mode: EditorMode) {
 		await setNewNoteEditorMode(mode);
@@ -1697,6 +1714,20 @@
 										<span class="toggle-knob"></span>
 									</button>
 								</label>
+								<div class="setting-toggle" style="margin-top: 12px;">
+									<span class="setting-label">
+										<span class="setting-name">{$ui("ui.typewriter_scrolling")}</span>
+										<span class="setting-desc">{$ui("ui.typewriter_scrolling_description")}</span>
+									</span>
+									<button type="button" class="toggle-switch" class:on={typewriterScrolling} role="switch"
+										aria-checked={typewriterScrolling} aria-label={$ui("ui.typewriter_scrolling")}
+										disabled={savingTypewriterScrolling} onclick={toggleTypewriterScrolling}>
+										<span class="toggle-knob"></span>
+									</button>
+								</div>
+								{#if typewriterScrollingError}
+									<p class="setting-desc" role="alert">{$ui("ui.save_failed")} {typewriterScrollingError}</p>
+								{/if}
 								<NewNoteEditorSetting value={newNoteMode} onchange={saveNewNoteMode} />
 							</div>
 

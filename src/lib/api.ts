@@ -419,6 +419,10 @@ export async function setNewNoteEditorMode(mode: EditorMode): Promise<void> {
   return invoke('set_new_note_editor_mode', { mode });
 }
 
+export async function setTypewriterScrolling(enabled: boolean): Promise<void> {
+  return invoke('set_typewriter_scrolling', { enabled });
+}
+
 export async function setGeneralSettings(
   compactNotes: boolean,
   timeFormat: string,
