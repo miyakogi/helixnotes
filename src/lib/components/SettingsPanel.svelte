@@ -1714,7 +1714,7 @@
 										<span class="toggle-knob"></span>
 									</button>
 								</label>
-								<div class="setting-toggle" style="margin-top: 12px;">
+								<label class="setting-toggle" style="margin-top: 12px;">
 									<span class="setting-label">
 										<span class="setting-name">{$ui("ui.typewriter_scrolling")}</span>
 										<span class="setting-desc">{$ui("ui.typewriter_scrolling_description")}</span>
@@ -1724,7 +1724,7 @@
 										disabled={savingTypewriterScrolling} onclick={toggleTypewriterScrolling}>
 										<span class="toggle-knob"></span>
 									</button>
-								</div>
+								</label>
 								{#if typewriterScrollingError}
 									<p class="setting-desc" role="alert">{$ui("ui.save_failed")} {typewriterScrollingError}</p>
 								{/if}
