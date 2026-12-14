@@ -92,16 +92,20 @@
 	const componentId = $props.id();
 	const outlinePanelId = `${componentId}-outline`;
 	const backlinksPanelId = `${componentId}-backlinks`;
-	let showBacklinks = $state(false);
 	let backlinksPanel = $state<BacklinksPanel>();
 	let backlinkRevealRequest = 0;
 	let backlinkRevealTimer: ReturnType<typeof setTimeout> | null = null;
-	let { onMoveToTrash, onOutlineChange, onShowTag }: {
+	let { onMoveToTrash, onOutlineChange, onBacklinksChange, initialOutlineOpen = false, initialBacklinksOpen = false, onShowTag }: {
 		onMoveToTrash?: (path: string) => Promise<boolean>;
 		onOutlineChange?: (open: boolean, panelId: string) => void;
+		onBacklinksChange?: (open: boolean) => void;
+		initialOutlineOpen?: boolean;
+		initialBacklinksOpen?: boolean;
 		/** Shows the notes carrying a tag. Without it (a detached note window) the tags open the tag editor. */
 		onShowTag?: (tag: string) => void;
 	} = $props();
+
+	let showBacklinks = $state(false);
 
 	const modKey = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
 
@@ -711,6 +715,27 @@
 	}
 
 	$effect(() => { onOutlineChange?.(showOutline && !showHistory, outlinePanelId); });
+	$effect(() => { onBacklinksChange?.(showBacklinks && !showHistory); });
+
+	$effect(() => {
+		const open = initialOutlineOpen;
+		if (open === showOutline) return;
+		showOutline = open;
+		if (open) {
+			tick().then(() => {
+				if (!showOutline) return;
+				updateOutline();
+				updateOutlineActive();
+			});
+		}
+	});
+
+	$effect(() => {
+		const open = initialBacklinksOpen;
+		if (open === showBacklinks) return;
+		showBacklinks = open;
+		if (open) tick().then(() => backlinksPanel?.refresh());
+	});
 	$effect(() => {
 		const active = outlineActive;
 		if (!showOutline || active < 0) return;

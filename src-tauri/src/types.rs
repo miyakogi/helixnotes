@@ -455,6 +455,10 @@ pub struct VaultState {
     pub outline_width: f64,
     #[serde(default = "default_backlinks_width")]
     pub backlinks_width: f64,
+    #[serde(default)]
+    pub outline_open: bool,
+    #[serde(default)]
+    pub backlinks_open: bool,
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub notelist_collapsed: bool,
@@ -492,6 +496,8 @@ impl Default for VaultState {
             notelist_width: 280.0,
             outline_width: default_outline_width(),
             backlinks_width: default_backlinks_width(),
+            outline_open: false,
+            backlinks_open: false,
             sidebar_collapsed: false,
             notelist_collapsed: false,
             collapsed_notebooks: Vec::new(),
@@ -776,9 +782,16 @@ mod startup_view_tests {
     #[test]
     fn vault_state_defaults_and_missing_backlinks_width() {
         assert_eq!(super::VaultState::default().backlinks_width, 300.0);
+        assert!(!super::VaultState::default().outline_open);
+        assert!(!super::VaultState::default().backlinks_open);
         let mut value = serde_json::to_value(super::VaultState::default()).unwrap();
-        value.as_object_mut().unwrap().remove("backlinks_width");
+        let object = value.as_object_mut().unwrap();
+        object.remove("backlinks_width");
+        object.remove("outline_open");
+        object.remove("backlinks_open");
         let parsed: super::VaultState = serde_json::from_value(value).unwrap();
         assert_eq!(parsed.backlinks_width, 300.0);
+        assert!(!parsed.outline_open);
+        assert!(!parsed.backlinks_open);
     }
 }

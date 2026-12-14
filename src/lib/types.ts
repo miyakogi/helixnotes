@@ -193,6 +193,8 @@ export interface VaultState {
   notelist_width: number;
   outline_width?: number;
   backlinks_width?: number;
+  outline_open?: boolean;
+  backlinks_open?: boolean;
   sidebar_collapsed: boolean;
   notelist_collapsed: boolean;
   collapsed_notebooks: string[];

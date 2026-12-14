@@ -115,6 +115,7 @@
 	let noteList = $state<NoteList>();
 	let editor = $state<Editor>();
 	let outlineOpen = $state(false);
+	let backlinksOpen = $state(false);
 	let outlinePanelId = $state('');
 	let mobileNoteMenuOpen = $state(false);
 	let vaultSwitchBusy = $state(false);
@@ -185,6 +186,10 @@
 	function handleOutlineChange(open: boolean, panelId: string) {
 		outlineOpen = open;
 		outlinePanelId = panelId;
+	}
+
+	function handleBacklinksChange(open: boolean) {
+		backlinksOpen = open;
 	}
 	let pendingSearchReveal = $state<{ path: string; token: number } | null>(null);
 	let unlistenFileChange: (() => void) | null = null;
@@ -516,6 +521,8 @@
 			notelist_width: $notelistWidth,
 			outline_width: $outlineWidth,
 			backlinks_width: $backlinksWidth,
+			outline_open: outlineOpen,
+			backlinks_open: backlinksOpen,
 			sidebar_collapsed: $sidebarCollapsed,
 			notelist_collapsed: $notelistCollapsed,
 			collapsed_notebooks: $collapsedNotebooks,
@@ -1041,6 +1048,8 @@
 		$notelistCollapsed;
 		$outlineWidth;
 		$backlinksWidth;
+		outlineOpen;
+		backlinksOpen;
 		persistState();
 	});
 
@@ -1193,6 +1202,8 @@
 			if (typeof state.backlinks_width === 'number' && Number.isFinite(state.backlinks_width)) {
 				$backlinksWidth = Math.max(240, Math.min(600, state.backlinks_width));
 			}
+			outlineOpen = state.outline_open ?? false;
+			backlinksOpen = state.backlinks_open ?? false;
 			$sidebarCollapsed = state.sidebar_collapsed;
 			$notelistCollapsed = state.notelist_collapsed ?? false;
 			$collapsedNotebooks = state.collapsed_notebooks ?? [];
@@ -1528,7 +1539,7 @@
 				<NoteList bind:this={noteList} onNoteSelected={handleNoteSelected} onBeforeNoteSwitch={() => editor?.flushSave() ?? Promise.resolve(true)} onBeforeNoteDuplicate={() => editor?.forceSave() ?? Promise.resolve(true)} onBeforePathMutation={() => editor?.beginPathMutation() ?? Promise.resolve(() => {})} onPathsMoved={handlePathsMoved} onUpdateActiveNote={updateActiveNoteMetadata} onTagsChanged={handleTagsChanged} onRefreshTags={() => { if (!isMobile) void sidebar?.refreshTags(); }} onNoteMoved={() => sidebar?.refresh()} onNoteCreated={(token) => { editor?.focusTitle(token); }} onToggleTask={toggleTask} onSetTaskPriority={changeTaskPriority} onSetTaskDue={changeTaskDue} />
 			</div>
 			<div class="mobile-panel mobile-editor-panel" class:active={$mobileView === 'editor' || tabletLayout}>
-				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onOutlineChange={handleOutlineChange} onShowTag={showTagNotes} />
+				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onOutlineChange={handleOutlineChange} onBacklinksChange={handleBacklinksChange} initialOutlineOpen={outlineOpen} initialBacklinksOpen={backlinksOpen} onShowTag={showTagNotes} />
 			</div>
 		</div>
 
@@ -1607,7 +1618,7 @@
 			{/if}
 
 			<div class="editor-panel">
-				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onShowTag={showTagNotes} />
+				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onOutlineChange={handleOutlineChange} onBacklinksChange={handleBacklinksChange} initialOutlineOpen={outlineOpen} initialBacklinksOpen={backlinksOpen} onShowTag={showTagNotes} />
 				{#if $viewMode === 'tasks' && !taskNoteOpened}
 					<div class="tasks-editor-placeholder">
 						<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
