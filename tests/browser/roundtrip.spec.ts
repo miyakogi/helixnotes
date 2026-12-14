@@ -63,6 +63,24 @@ test('angle brackets in unfenced code never take the following text with them', 
 	}
 });
 
+test('a list is followed by exactly one blank line in source view (issue #277)', async ({ page }) => {
+	const reported = '### Ежеквартальное\n\n- [ ] Задача номер раз. due:2026-10-19\n\n- Задача номер два.\n'
+		+ '    - [ ] за 3-й квартал 2026 года. due:2026-12-07\n    - [ ] за 4-й квартал 2026 года. due:2027-03-05\n'
+		+ '    - [ ] за 3-й квартал 2027 года. due:2027-12-06\n\n### Полгода и реже\n';
+	for (const note of [
+		reported,
+		'- a\n    - b\n        - c\n\n### H\n',
+		'1. a\n    - [ ] b\n\ntext\n',
+		'> - a\n>     - b\n\n### H\n',
+		'> - a\n> - b\n>\n> after\n\n### H\n',
+		'- a\n\n    > - q\n\n### H\n',
+		'> [!note] T\n> - a\n>     - b\n\n### H\n',
+	]) {
+		expect(await rich(page, note)).toBe(note);
+		expect(await page.evaluate(() => (window as any).roundTripFixture.source())).toBe(note);
+	}
+});
+
 test('no word of an unfenced code note is deleted', async ({ page }) => {
 	const words = (text: string) => [...new Set(text.match(/[A-Za-z0-9]+/g) ?? [])];
 	for (const note of [

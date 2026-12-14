@@ -30,6 +30,7 @@
 		/** Opens `content` in the rich editor and returns the Markdown a save would write. */
 		rich: async (content: string) => {
 			selectEditorMode('rich');
+			await settle();
 			activeNote.set(noteFor(content));
 			editor!.loadNote(path, content);
 			await settle();
@@ -37,6 +38,8 @@
 			await settle();
 			return editor!.getCurrentBody();
 		},
+		/** The Markdown a save would write now, after edits made in the page. */
+		body: () => editor!.getCurrentBody(),
 		/** The Markdown the source view shows after switching to it from the rich editor. */
 		source: async () => {
 			selectEditorMode('source');

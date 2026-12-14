@@ -4500,7 +4500,8 @@
 			case 'blockquote': {
 				const blocks: string[] = [];
 				node.forEach((child: any) => {
-					const lines = serializeNode(child).replace(/\n$/, '').split('\n');
+					// A serialized list ends with a blank line, which became a stray `> ` line after it.
+					const lines = serializeNode(child).replace(/\n+$/, '').split('\n');
 					blocks.push(lines.map((l: string) => '> ' + l).join('\n'));
 				});
 				return blocks.join('\n>\n') + '\n';
