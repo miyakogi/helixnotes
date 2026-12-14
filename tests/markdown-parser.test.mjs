@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createEditorMarkdownParser, displayMathRanges, stripLinkTitle } from '../src/lib/editor/markdownParser.ts';
+import { createEditorMarkdownParser, displayMathRanges, isLiteralHtmlBlock, stripLinkTitle } from '../src/lib/editor/markdownParser.ts';
 
 const parser = createEditorMarkdownParser();
 const payload = '$x$\n$$\na+b\n$$\n[[Note]]\n[label](path with spaces)\n![image](<image path> "title")\n- [x] task\n<!-- -->\n<div data-pdf-src="a.pdf" data-pdf-name="A"></div>';
@@ -268,6 +268,44 @@ test('real HTML elements are still HTML', () => {
   assert.equal(parser.render('a <b>bold</b> and <br> and <kbd>K</kbd>'), '<p>a <b>bold</b> and <br> and <kbd>K</kbd></p>\n');
   assert.equal(parser.render('<div class="x">there</div>'), '<div class="x">there</div>');
   assert.equal(parser.render('<details><summary>S</summary>\n\nbody\n\n</details>'), '<details><summary>S</summary>\n<p>body</p>\n</details>');
+});
+
+// A note that is code written without a fence. Rendered as HTML, these elements hide or delete
+// their content, and an unclosed one takes the rest of the note with it.
+test('elements that would hide or swallow text are shown as text', () => {
+  const visible = (html) => unescape(html.replace(/<br>/g, '\n').replace(/<\/?p>/g, ''));
+  assert.equal(parser.render('List<object> items = new List<object>();\n\nsecond'),
+    '<p>List&lt;object&gt; items = new List&lt;object&gt;();</p>\n<p>second</p>\n');
+  assert.equal(parser.render('#include <map>\nuse <select>, <textarea> or <title> here'),
+    '<p>#include &lt;map&gt; use &lt;select&gt;, &lt;textarea&gt; or &lt;title&gt; here</p>\n');
+  for (const code of [
+    '<script>\nif (a<b && c>d) alert("<p>hi</p>");\n\nafter a blank line\n</script>',
+    '<style>\nbody { color: red; }\n\nnever closed',
+    '<!DOCTYPE html>\n<html>\n<head>\n<title>T</title>\n<meta charset="utf-8">\n</head>\n<body>\n<p>Hello</p>\n</body>\n</html>',
+    '<?xml version="1.0"?>\n<root>\n<item id="1">A</item>\n</root>',
+    '<?php\necho "<p>hi</p>";\n$a = $b + $c;\n?>',
+    '<?php\necho "never closed";',
+    '<template>\n<div>{{ msg }}</div>\n</template>',
+    '<form><input name="a"><button>b</button></form>\n<iframe src="x"></iframe>\n<svg><path d="M0 0"/></svg>',
+    '<!-- never closed\n\ntext after',
+  ]) {
+    const html = parser.render(code);
+    assert.doesNotMatch(html.replace(/<\/?p>|<br>/g, ''), /</, code);
+    assert.equal(visible(html).trim(), code);
+  }
+  // Inside real HTML, the content of such an element stays whole.
+  assert.equal(parser.render('<div>\n<script>if (a<b && c>d) x()</script>\n</div>'),
+    '<div>\n&lt;script&gt;if (a&lt;b &amp;&amp; c&gt;d) x()&lt;/script&gt;\n</div>');
+  assert.equal(parser.render('x <!DOCTYPE html> y <?pi a?> z <![CDATA[q]]> w'),
+    '<p>x &lt;!DOCTYPE html&gt; y &lt;?pi a?&gt; z &lt;![CDATA[q]]&gt; w</p>\n');
+});
+
+test('a block that opens with literal text is recognized so it can be saved as written', () => {
+  assert.equal(isLiteralHtmlBlock(parser, '<script>\nlet a = *b*;\n\nmore\n</script>'), true);
+  assert.equal(isLiteralHtmlBlock(parser, '<root>\n<b>x</b> *y*\n</root>'), true);
+  assert.equal(isLiteralHtmlBlock(parser, '<root>\n\nsecond block'), false);
+  assert.equal(isLiteralHtmlBlock(parser, '<div>\n<script>x</script>\n</div>'), false);
+  assert.equal(isLiteralHtmlBlock(parser, '<username> is a placeholder'), false);
 });
 
 test('HTML comments are kept as text, the blank-line marker is not', () => {

@@ -70,7 +70,7 @@
 	import { escapeBlockStarts, serializeImage, serializeInlineMarkdownKeepingDollars, serializeCodeBlock, joinMarkdownBlocks, joinListItemBlocks, type ListItemBlock, type MarkdownBlock } from '$lib/editor/markdown';
 	import { restoreTitleHeading, stripTitleHeading, type HiddenTitleHeading } from '$lib/editor/titleVisibility';
 	import { documentHeadings, sourceHeadings, activeHeadingIndex, mapDocumentHeadings, mapSourceHeadings, type OutlineHeading } from '$lib/editor/outline';
-	import { createEditorMarkdownParser } from '$lib/editor/markdownParser';
+	import { createEditorMarkdownParser, isLiteralHtmlBlock } from '$lib/editor/markdownParser';
 	import { collectClipboardPayload, isEmptyPayload, needsNativeClipboard, withNativeClipboard, type ClipboardPastePayload } from '$lib/utils/clipboard-paste';
 	import { createSingleLineClipboardSerializer } from '$lib/utils/clipboard-copy';
 	import { externalNoteReferences } from '$lib/editor/externalNote';
@@ -4633,6 +4633,8 @@
 
 	/** A paragraph's text, kept from turning into a heading, list, quote or other block on reload. */
 	function serializeParagraphText(node: any): string {
+		const literal = literalHtmlLines(node);
+		if (literal !== null) return literal;
 		return escapeBlockStarts(serializeInline(node), (markdown) => {
 			// Nodes are reused between saves, so an unchanged paragraph is parsed back only once.
 			const known = paragraphChecks.get(node);
@@ -4643,6 +4645,29 @@
 		}, inNoteSource);
 	}
 	const paragraphChecks = new WeakMap<object, { markdown: string; reads: boolean }>();
+
+	/**
+	 * Unfenced code that opens with a tag (`<script>`, `<?xml ... ?>`, `<MyComponent>`) is read as
+	 * one HTML block and shown as plain text lines. Such a block takes no Markdown escapes, so its
+	 * lines are written exactly as they are; escaped, every save would add more backslashes.
+	 * Null for any other paragraph.
+	 */
+	function literalHtmlLines(node: any): string | null {
+		const known = literalParagraphs.get(node);
+		if (known !== undefined) return known;
+		let text = '';
+		let plain = node.childCount > 0 && node.firstChild.isText && node.firstChild.text.startsWith('<');
+		for (let index = 0; plain && index < node.childCount; index++) {
+			const child = node.child(index);
+			if (child.isText && child.marks.length === 0) text += child.text;
+			else if (child.type.name === 'hardBreak') text += '\n';
+			else plain = false;
+		}
+		const lines = plain && isLiteralHtmlBlock(mdit, text) ? text : null;
+		literalParagraphs.set(node, lines);
+		return lines;
+	}
+	const literalParagraphs = new WeakMap<object, string | null>();
 
 	function autofocus(el: HTMLElement) {
 		requestAnimationFrame(() => el.focus());
