@@ -1,6 +1,7 @@
 import { writable, derived, get } from "svelte/store";
 import { isMobile } from "$lib/platform";
 import { compareNaturalNames } from "$lib/utils/natural-sort";
+import { resolveViewSort, viewSortKey } from "$lib/utils/view-sort";
 import type {
   AppConfig,
   CustomTheme,
@@ -29,7 +30,10 @@ export const vaultReady = writable(false);
 
 // UI state
 export const viewMode = writable<ViewMode>("all");
-export const sortMode = writable<SortMode>("modified");
+// Vault-wide note sort: what a view uses until it gets its own entry in viewSortModes.
+export const defaultSortMode = writable<SortMode>("modified");
+// Sort remembered per view (see viewSortKey). Persisted per vault; a missing key means defaultSortMode.
+export const viewSortModes = writable<Record<string, SortMode>>({});
 // Group the notes list under relative-date headers (All Notes, date sorts only). Persisted per vault.
 export const groupNotesByDate = writable<boolean>(false);
 export const tasksLayout = writable<"list" | "calendar">("list");
@@ -69,6 +73,26 @@ export const activeNote = writable<NoteContent | null>(null);
 export const activeNotePath = writable<string | null>(null);
 export const activeNotebook = writable<NotebookEntry | null>(null);
 export const activeTag = writable<string | null>(null);
+
+const sortViewKey = derived(
+  [viewMode, activeNotebook, activeTag],
+  ([$viewMode, $activeNotebook, $activeTag]) =>
+    viewSortKey($viewMode, $activeNotebook?.relative_path, $activeTag),
+);
+const currentSortMode = derived(
+  [viewSortModes, sortViewKey, defaultSortMode],
+  ([$viewSortModes, $sortViewKey, $defaultSortMode]) =>
+    resolveViewSort($viewSortModes, $sortViewKey, $defaultSortMode),
+);
+// Sort of the current view. Setting it saves the choice for that view only.
+export const sortMode = {
+  subscribe: currentSortMode.subscribe,
+  set(mode: SortMode) {
+    const key = get(sortViewKey);
+    if (key === null) defaultSortMode.set(mode);
+    else viewSortModes.update((saved) => ({ ...saved, [key]: mode }));
+  },
+};
 
 // External-file viewer mode: set when an .md file outside the active vault is opened.
 // While set, the editor is forced read-only, autosave is suppressed, and a banner
@@ -274,7 +298,8 @@ export function activateVaultData(vaultPath: string | null, bookmarkId: string |
   notebookOrder.set({});
   noteOrder.set({});
   viewMode.set("all");
-  sortMode.set("modified");
+  defaultSortMode.set("modified");
+  viewSortModes.set({});
   groupNotesByDate.set(false);
   navHistory.clear();
 }
