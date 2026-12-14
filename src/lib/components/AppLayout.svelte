@@ -1019,7 +1019,7 @@
 					$sourceMode = !$sourceMode;
 					return;
 				case 'open-new-window':
-					if ($activeNotePath && $activeNote) {
+					if (!isMobileTarget && $activeNotePath && $activeNote) {
 						openNoteWindow(ownerVault!, $activeNotePath, $activeNote.meta.title);
 					}
 					return;
