@@ -7,6 +7,7 @@ const {
 	DiscreteWheelAccumulator,
 	isTouchpadWheelDelta,
 	TouchpadWheelAccumulator,
+	findWheelScroller,
 } = await import(new URL('./discrete-scroll.ts', import.meta.url));
 
 test('uses a 50px discrete step', () => {
@@ -53,6 +54,41 @@ test('drops the remainder after an idle gap', () => {
 	assert.equal(scroller.feed(30, 0), 0);
 	assert.equal(scroller.feed(30, 1000), 0);
 	assert.equal(scroller.feed(30, 1050), 50);
+});
+
+const scroller = (overrides = {}) => ({
+	overflowY: 'auto',
+	scrollHeight: 1000,
+	clientHeight: 200,
+	scrollTop: 0,
+	...overrides,
+});
+
+test('wheel scroller search ignores horizontal-only input', () => {
+	assert.equal(findWheelScroller([scroller()], 0), null);
+});
+
+test('wheel scroller search picks the innermost movable ancestor', () => {
+	const inner = scroller({ scrollTop: 100 });
+	const outer = scroller();
+	assert.equal(findWheelScroller([inner, outer], 40), inner);
+	assert.equal(findWheelScroller([inner, outer], -40), inner);
+});
+
+test('wheel scroller search chains past a scroller at its limit', () => {
+	const atBottom = scroller({ scrollTop: 800 });
+	const outer = scroller({ scrollTop: 100 });
+	assert.equal(findWheelScroller([atBottom, outer], 40), outer);
+	const atTop = scroller({ scrollTop: 0 });
+	assert.equal(findWheelScroller([atTop, outer], -40), outer);
+	assert.equal(findWheelScroller([atBottom, scroller({ scrollHeight: 200, clientHeight: 200 })], 40), null);
+});
+
+test('wheel scroller search skips non-scrollable and non-overflowing ancestors', () => {
+	const visible = scroller({ overflowY: 'visible', scrollTop: 100 });
+	const fits = scroller({ scrollHeight: 200, clientHeight: 200, scrollTop: 0 });
+	const outer = scroller({ scrollTop: 100 });
+	assert.equal(findWheelScroller([visible, fits, outer], 40), outer);
 });
 
 test('applies whole steps for mouse notches in both directions', () => {

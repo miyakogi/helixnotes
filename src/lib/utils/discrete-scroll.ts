@@ -34,6 +34,34 @@ export class TouchpadWheelAccumulator {
 	}
 }
 
+export interface WheelScrollerCandidate {
+	overflowY: string;
+	scrollHeight: number;
+	clientHeight: number;
+	scrollTop: number;
+}
+
+/**
+ * Pick the innermost ancestor that can actually scroll in the wheel direction.
+ * Horizontal-only input (deltaY 0) and scrollers already at their limit are
+ * skipped so native horizontal scrolling and nested-scroll chaining survive.
+ */
+export function findWheelScroller<T extends WheelScrollerCandidate>(
+	candidates: readonly T[],
+	deltaY: number,
+): T | null {
+	if (deltaY === 0) return null;
+	for (const candidate of candidates) {
+		if (candidate.overflowY !== 'auto' && candidate.overflowY !== 'scroll') continue;
+		const maxScrollTop = candidate.scrollHeight - candidate.clientHeight;
+		if (maxScrollTop <= 1) continue;
+		if (deltaY > 0 && candidate.scrollTop >= maxScrollTop - 1) continue;
+		if (deltaY < 0 && candidate.scrollTop <= 1) continue;
+		return candidate;
+	}
+	return null;
+}
+
 export class DiscreteWheelAccumulator {
 	#remainder = 0;
 	#lastAt: number | null = null;

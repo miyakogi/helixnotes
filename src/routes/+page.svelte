@@ -5,7 +5,7 @@
 	import { getAppConfig, openVault, restoreExternalVault, setFontSize } from '$lib/api';
 	import { darkThemes, isIOS, isMobile } from '$lib/platform';
 	import { getWheelFontSizeAction } from '$lib/utils/editor-zoom';
-	import { DiscreteWheelAccumulator, TouchpadWheelAccumulator, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/discrete-scroll';
+	import { DiscreteWheelAccumulator, TouchpadWheelAccumulator, findWheelScroller, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/discrete-scroll';
 	import { applyUiScale, defaultUiScale } from '$lib/ui-scale';
 	import { listen } from '@tauri-apps/api/event';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -158,6 +158,7 @@
 		const touchAccumulator = new TouchpadWheelAccumulator();
 		let touchTimer: ReturnType<typeof setTimeout> | null = null;
 		let touchTarget: HTMLElement | null = null;
+		let discreteTarget: HTMLElement | null = null;
 		const flushTouchpad = () => {
 			touchTimer = null;
 			const amount = touchAccumulator.take();
@@ -170,18 +171,27 @@
 			const target = event.target instanceof Element ? event.target : null;
 			if (!target || target.closest('canvas')) return;
 
-			let scroller: HTMLElement | null = target as HTMLElement;
-			while (scroller && scroller !== document.body) {
-				const style = getComputedStyle(scroller);
-				if (
-					(style.overflowY === 'auto' || style.overflowY === 'scroll') &&
-					scroller.scrollHeight > scroller.clientHeight + 1
-				) {
-					break;
-				}
-				scroller = scroller.parentElement;
+			const chain: {
+				el: HTMLElement;
+				overflowY: string;
+				scrollHeight: number;
+				clientHeight: number;
+				scrollTop: number;
+			}[] = [];
+			let node: HTMLElement | null = target as HTMLElement;
+			while (node && node !== document.body) {
+				chain.push({
+					el: node,
+					overflowY: getComputedStyle(node).overflowY,
+					scrollHeight: node.scrollHeight,
+					clientHeight: node.clientHeight,
+					scrollTop: node.scrollTop,
+				});
+				node = node.parentElement;
 			}
-			if (!scroller || scroller === document.body) return;
+			const found = findWheelScroller(chain, event.deltaY);
+			if (!found) return;
+			const scroller = found.el;
 
 			event.preventDefault();
 			event.stopPropagation();
@@ -204,6 +214,10 @@
 			if (touchTimer) {
 				clearTimeout(touchTimer);
 				flushTouchpad();
+			}
+			if (scroller !== discreteTarget) {
+				accumulator.reset();
+				discreteTarget = scroller;
 			}
 			const applied = accumulator.feed(
 				normalizeWheelDeltaPx(event.deltaY, event.deltaMode, scroller.clientHeight),
