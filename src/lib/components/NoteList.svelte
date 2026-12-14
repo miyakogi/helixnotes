@@ -1056,6 +1056,8 @@
 	}
 
 	function handleNoteClick(e: MouseEvent, note: NoteEntry) {
+		// A tap that lands between or beside the trash row buttons must not open the note. (#168)
+		if ((e.target as Element | null)?.closest('.trash-row-actions')) return;
 		// Mobile: if long-press just fired, ignore the click
 		if (isMobile && longPressTriggered) {
 			longPressTriggered = false;
@@ -1475,6 +1477,7 @@
 					class:selected={selectedPaths.has(note.path)}
 					class:pinned={note.meta.pinned}
 					class:compact={compact}
+					class:in-trash={$viewMode === 'trash'}
 					class:qa-drag-above={$viewMode === 'quickaccess' && qaDragOver === noteIndex && qaDragFrom !== null && qaDragHalf === 'top'}
 					class:qa-drag-below={$viewMode === 'quickaccess' && qaDragOver === noteIndex && qaDragFrom !== null && qaDragHalf === 'bottom'}
 					class:note-drag-above={canCustomReorder && noteDragOver === noteIndex && noteDragFrom !== null && noteDragHalf === 'top'}
@@ -2511,6 +2514,22 @@
 	.note-list.mobile .note-item.compact {
 		padding: 10px 16px;
 		min-height: 48px;
+	}
+
+	/* Keep the text clear of the trash row buttons, which are finger-sized on mobile. */
+	.note-list.mobile .note-item.in-trash {
+		padding-right: 108px;
+	}
+
+	.note-list.mobile .trash-row-actions {
+		gap: 10px;
+	}
+
+	.note-list.mobile .trash-row-btn {
+		min-width: 42px;
+		min-height: 42px;
+		justify-content: center;
+		border-radius: 8px;
 	}
 
 	.note-list.mobile .note-title {
