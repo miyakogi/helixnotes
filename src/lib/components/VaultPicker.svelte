@@ -39,11 +39,22 @@
 	let customPath = $state('');
 	let iosBasePath = $state('');
 
-	const storageLocations = [
-		{ label: 'Documents', path: '/storage/emulated/0/Documents' },
-		{ label: 'Downloads', path: '/storage/emulated/0/Download' },
-		{ label: 'Internal Storage', path: '/storage/emulated/0' },
-	];
+	// Shared storage root of the current Android user. Only the primary user has
+	// /storage/emulated/0; secondary users, work profiles and Private Space get their own id. (#300)
+	function androidStorageRoot(): string {
+		try {
+			const root = (window as any).Android?.getStorageRoot?.();
+			if (typeof root === 'string' && root.startsWith('/')) return root.replace(/\/+$/, '');
+		} catch { /* bridge not ready */ }
+		return '/storage/emulated/0';
+	}
+	let storageRoot = $state(isAndroid ? androidStorageRoot() : '');
+
+	let storageLocations = $derived([
+		{ label: 'Documents', path: `${storageRoot}/Documents` },
+		{ label: 'Downloads', path: `${storageRoot}/Download` },
+		{ label: 'Internal Storage', path: storageRoot },
+	]);
 
 	if (isAndroid) {
 		checkPermission();
@@ -59,6 +70,7 @@
 	}
 
 	function checkPermission() {
+		storageRoot = androidStorageRoot();
 		try {
 			const bridge = (window as any).Android;
 			if (bridge?.hasStoragePermission) {
@@ -78,9 +90,9 @@
 
 	function getMobileBasePath(): string {
 		if (selectedLocation === 'Custom') {
-			return customPath.trim() || '/storage/emulated/0/Documents';
+			return customPath.trim() || `${storageRoot}/Documents`;
 		}
-		return storageLocations.find(l => l.label === selectedLocation)?.path || '/storage/emulated/0/Documents';
+		return storageLocations.find(l => l.label === selectedLocation)?.path || `${storageRoot}/Documents`;
 	}
 
 	let fullPath = $derived(
@@ -117,7 +129,8 @@
 			$vaultReady = true;
 		} catch (e) {
 			const msg = String(e);
-			if (isAndroid && /os error 13|permission denied/i.test(msg)) {
+			// Only ask for the permission when it is really missing, otherwise show the real error. (#300)
+			if (isAndroid && !hasPermission && /os error 13|permission denied/i.test(msg)) {
 				error = uiText("ui.storage_permission_is_required_enable_file_access_for_helixnot_3ffc58");
 			} else {
 				error = msg;
@@ -245,7 +258,7 @@
 					>{$ui("ui.custom")}</button>
 				</div>
 				{#if selectedLocation === 'Custom'}
-					<input class="custom-path-input" type="text" bind:value={customPath} placeholder="/storage/emulated/0/..." />
+					<input class="custom-path-input" type="text" bind:value={customPath} placeholder={`${storageRoot}/...`} />
 				{/if}
 			</div>
 			{/if}

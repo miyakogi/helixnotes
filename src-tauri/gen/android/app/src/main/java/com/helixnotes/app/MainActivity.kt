@@ -113,6 +113,16 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  // Shared storage root of the user the app runs as. Only the primary user has
+  // /storage/emulated/0; secondary users, work profiles and Private Space get their own id. (#300)
+  fun getStorageRoot(): String {
+    return try {
+      Environment.getExternalStorageDirectory().absolutePath
+    } catch (e: Exception) {
+      "/storage/emulated/0"
+    }
+  }
+
   fun prepareVaultDir(path: String): Boolean {
     return try {
       val dir = File(path)
@@ -154,6 +164,11 @@ class StorageBridge(private val activity: MainActivity) {
     activity.runOnUiThread {
       activity.requestStoragePermission()
     }
+  }
+
+  @JavascriptInterface
+  fun getStorageRoot(): String {
+    return activity.getStorageRoot()
   }
 
   @JavascriptInterface
