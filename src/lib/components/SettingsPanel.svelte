@@ -10,7 +10,7 @@
 	import { setNewNoteEditorMode, setTypewriterScrolling } from '$lib/api';
 	import AiModelPicker from './AiModelPicker.svelte';
 	import { showSettings, syncState, theme, resolvedTheme, appConfig, platformIsMobile, activeVaultConfig, updateAvailable as globalUpdateAvailable, updateObj as globalUpdateObj, installType, settingsTab, vaultReady, androidApkUrl, checkForUpdateMobile, notebookSortMode, isManagedInstall, customThemes } from '$lib/stores/app';
-	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setDiscreteWheelScrolling, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
+	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setDiscreteWheelScrolling, setTaskDueNotifications, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
 	import { darkThemes, isMobile, isAndroid } from '$lib/platform';
 	import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 	import { listen } from '@tauri-apps/api/event';
@@ -716,6 +716,7 @@
 	let activeFontSize = $state($appConfig?.font_size ?? 14);
 	let scrollToChangeFontSize = $state($appConfig?.scroll_to_change_font_size ?? true);
 	let discreteWheelScrolling = $state($appConfig?.discrete_wheel_scrolling ?? false);
+	let taskDueNotifications = $state($appConfig?.task_due_notifications ?? false);
 	let activeFontFamily = $state($appConfig?.font_family ?? 'system');
 	let activeLineHeight = $state($appConfig?.line_height ?? 1.6);
 	let activeUiScale = $state($appConfig?.ui_scale ?? defaultUiScale);
@@ -1152,6 +1153,13 @@
 			.catch((e) => console.error('Failed to save discrete wheel scrolling setting:', e));
 	}
 
+	function toggleTaskDueNotifications() {
+		taskDueNotifications = !taskDueNotifications;
+		if ($appConfig) $appConfig.task_due_notifications = taskDueNotifications;
+		setTaskDueNotifications(taskDueNotifications)
+			.catch((e) => console.error('Failed to save task due notifications setting:', e));
+	}
+
 	function applyFontSize(size: number) {
 		document.documentElement.style.setProperty('--editor-font-size', `${size}px`);
 	}
@@ -1247,6 +1255,7 @@
 		}
 		scrollToChangeFontSize = $appConfig?.scroll_to_change_font_size ?? true;
 		discreteWheelScrolling = $appConfig?.discrete_wheel_scrolling ?? false;
+		taskDueNotifications = $appConfig?.task_due_notifications ?? false;
 		const savedSize = $appConfig?.font_size;
 		if (savedSize) {
 			activeFontSize = savedSize;
@@ -2122,6 +2131,15 @@
 											<span class="setting-desc">{$ui("ui.discrete_wheel_scrolling_desc")}</span>
 										</span>
 										<button class="toggle-switch" class:on={discreteWheelScrolling} role="switch" aria-checked={discreteWheelScrolling} aria-label={$ui("ui.discrete_wheel_scrolling")} onclick={toggleDiscreteWheelScrolling}>
+											<span class="toggle-knob"></span>
+										</button>
+									</label>
+									<label class="setting-toggle">
+										<span class="setting-label">
+											<span class="setting-name">{$ui("ui.task_due_notifications")}</span>
+											<span class="setting-desc">{$ui("ui.task_due_notifications_desc")}</span>
+										</span>
+										<button class="toggle-switch" class:on={taskDueNotifications} role="switch" aria-checked={taskDueNotifications} aria-label={$ui("ui.task_due_notifications")} onclick={toggleTaskDueNotifications}>
 											<span class="toggle-knob"></span>
 										</button>
 									</label>

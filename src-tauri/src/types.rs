@@ -195,6 +195,8 @@ pub struct AppConfig {
     pub scroll_to_change_font_size: bool,
     #[serde(default)]
     pub discrete_wheel_scrolling: bool,
+    #[serde(default)]
+    pub task_due_notifications: bool,
     #[serde(default, deserialize_with = "lenient_option")]
     pub toolbar_layout: Option<ToolbarLayout>,
     #[serde(default)]
@@ -384,6 +386,7 @@ impl Default for AppConfig {
             preferred_font_size: None,
             scroll_to_change_font_size: true,
             discrete_wheel_scrolling: false,
+            task_due_notifications: false,
             toolbar_layout: None,
             font_family: None,
             line_height: None,
@@ -769,6 +772,21 @@ mod startup_view_tests {
         let config: AppConfig = serde_json::from_value(value).unwrap();
 
         assert!(!config.discrete_wheel_scrolling);
+    }
+
+    #[test]
+    fn task_due_notifications_default_to_off_for_new_and_existing_configs() {
+        let config = AppConfig::default();
+        assert!(!config.task_due_notifications);
+
+        let mut value = serde_json::to_value(config).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("task_due_notifications");
+        let config: AppConfig = serde_json::from_value(value).unwrap();
+
+        assert!(!config.task_due_notifications);
     }
 
     #[test]

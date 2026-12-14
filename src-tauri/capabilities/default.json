@@ -24,6 +24,7 @@
     "dialog:allow-message",
     "dialog:allow-ask",
     "dialog:allow-confirm",
-    "fs:allow-read-file"
+    "fs:allow-read-file",
+    "notification:default"
   ]
 }

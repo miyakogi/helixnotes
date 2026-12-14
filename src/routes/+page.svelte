@@ -2,7 +2,9 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { tr } from '$lib/i18n';
 	import { appConfig, vaultReady, theme, activeNotePath } from '$lib/stores/app';
-	import { getAppConfig, openVault, restoreExternalVault, setFontSize } from '$lib/api';
+	import { getAppConfig, getTasks, openVault, restoreExternalVault, setFontSize } from '$lib/api';
+	import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+	import { collectDueTaskNotifications, formatTaskDue } from '$lib/utils/task-filter';
 	import { darkThemes, isIOS, isMobile } from '$lib/platform';
 	import { getWheelFontSizeAction } from '$lib/utils/editor-zoom';
 	import { DiscreteWheelAccumulator, TouchpadWheelAccumulator, findWheelScroller, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/discrete-scroll';
@@ -25,6 +27,8 @@
 	let removeScrollFontSizeListener: (() => void) | null = null;
 	let removeDiscreteWheel: (() => void) | null = null;
 	let removeDiscreteWheelListener: (() => void) | null = null;
+	let removeTaskDueNotifications: (() => void) | null = null;
+	let removeTaskDueNotificationsListener: (() => void) | null = null;
 	let startupRevealTimer: ReturnType<typeof setTimeout> | null = null;
 	let startupWindowRevealed = false;
 	let removeMcp: (() => void) | null = null;
@@ -153,6 +157,37 @@
 		};
 	}
 
+	function installTaskDueNotifications() {
+		let lastCheck = Date.now();
+		const check = async () => {
+			const now = Date.now();
+			if (!$appConfig?.task_due_notifications) {
+				lastCheck = now;
+				return;
+			}
+			try {
+				const tasks = await getTasks();
+				const dueTasks = collectDueTaskNotifications(tasks, lastCheck, now);
+				lastCheck = now;
+				if (!dueTasks.length) return;
+				if (!(await isPermissionGranted()) && (await requestPermission()) !== 'granted') return;
+				for (const task of dueTasks) {
+					sendNotification({
+						title: tr('ui.task_due'),
+						body: `${task.text} — ${task.note_title} (${formatTaskDue(task.due)})`,
+					});
+				}
+			} catch (error) {
+				console.error('Failed to check task due notifications:', error);
+				lastCheck = now;
+			}
+		};
+		const timer = setInterval(() => {
+			void check();
+		}, 30000);
+		return () => clearInterval(timer);
+	}
+
 	function installDiscreteWheelScrolling() {
 		const accumulator = new DiscreteWheelAccumulator();
 		const touchAccumulator = new TouchpadWheelAccumulator();
@@ -275,6 +310,9 @@
 			removeDiscreteWheelListener = await listen<boolean>('discrete-wheel-scrolling-changed', (event) => {
 				if ($appConfig) $appConfig.discrete_wheel_scrolling = event.payload;
 			});
+			removeTaskDueNotificationsListener = await listen<boolean>('task-due-notifications-changed', (event) => {
+				if ($appConfig) $appConfig.task_due_notifications = event.payload;
+			});
 			$theme = config.theme || 'system';
 
 			// Apply theme immediately to prevent flash. Runs before the stores settle, so resolve
@@ -362,6 +400,7 @@
 			await revealStartupWindow();
 			removeEditorZoomShortcuts = installEditorZoomShortcuts();
 			removeDiscreteWheel = installDiscreteWheelScrolling();
+			removeTaskDueNotifications = installTaskDueNotifications();
 
 			// Auto-open last vault if available
 			if (config.active_vault) {
@@ -409,9 +448,11 @@
 		removeMcp?.();
 		removeEditorZoomShortcuts?.();
 		removeDiscreteWheel?.();
+		removeTaskDueNotifications?.();
 		removeFontSizeListener?.();
 		removeScrollFontSizeListener?.();
 		removeDiscreteWheelListener?.();
+		removeTaskDueNotificationsListener?.();
 		if (fontSizeSaveTimer) clearTimeout(fontSizeSaveTimer);
 		if (startupRevealTimer) clearTimeout(startupRevealTimer);
 	});

@@ -100,6 +100,33 @@ export function isTaskDueOverdue(
 	return dateKey !== null && dateKey < today;
 }
 
+export interface DueNotificationTask {
+	note_path: string;
+	note_title: string;
+	line: number;
+	text: string;
+	completed: boolean;
+	due: string | null;
+}
+
+/**
+ * Tasks whose datetime due instant falls inside (sinceMs, nowMs].
+ * Date-only dues never notify; callers advance `sinceMs` after each check.
+ */
+export function collectDueTaskNotifications<T extends DueNotificationTask>(
+	tasks: readonly T[],
+	sinceMs: number,
+	nowMs: number,
+): T[] {
+	return tasks.filter((task) => {
+		if (!task.due || task.completed || DATE_ONLY_RE.test(task.due)) return false;
+		const instant = dueInstant(task.due);
+		if (!instant) return false;
+		const ms = instant.getTime();
+		return ms > sinceMs && ms <= nowMs;
+	});
+}
+
 export function matchesTaskDueFilter(
 	due: string | null,
 	filter: TaskDueFilter,

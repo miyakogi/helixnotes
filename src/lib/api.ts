@@ -102,6 +102,10 @@ export async function setDiscreteWheelScrolling(enabled: boolean): Promise<void>
   return invoke("set_discrete_wheel_scrolling", { enabled });
 }
 
+export async function setTaskDueNotifications(enabled: boolean): Promise<void> {
+  return invoke("set_task_due_notifications", { enabled });
+}
+
 export async function setToolbarLayout(layout: ToolbarLayout | null): Promise<void> {
   return invoke("set_toolbar_layout", { layout });
 }

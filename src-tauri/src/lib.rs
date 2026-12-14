@@ -63,6 +63,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .on_webview_event(|webview, event| {
             if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 let scope = webview.fs_scope();
@@ -195,6 +196,7 @@ pub fn run() {
             commands::set_font_size,
             commands::set_scroll_to_change_font_size,
             commands::set_discrete_wheel_scrolling,
+            commands::set_task_due_notifications,
             commands::set_toolbar_layout,
             commands::set_font_family,
             commands::set_line_height,

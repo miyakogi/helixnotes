@@ -771,6 +771,22 @@ pub fn set_discrete_wheel_scrolling(
 }
 
 #[tauri::command]
+pub fn set_task_due_notifications(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut config = state.config.lock().map_err(|e| e.to_string())?;
+    config.task_due_notifications = enabled;
+    save_app_config(&config)?;
+    drop(config);
+
+    use tauri::Emitter;
+    app.emit("task-due-notifications-changed", enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn set_toolbar_layout(
     app: AppHandle,
     state: State<'_, AppState>,

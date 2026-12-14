@@ -8,6 +8,7 @@ import {
 	taskDueSortValue,
 	formatTaskDue,
 	isTaskDueOverdue,
+	collectDueTaskNotifications,
 	TASK_DUE_DECORATION_RE,
 } from './task-filter.ts';
 import { formatLocalDate } from './time.ts';
@@ -91,6 +92,47 @@ test('due decoration pattern covers date and datetime forms in full', () => {
 		const match = [...`Task ${due} end`.matchAll(TASK_DUE_DECORATION_RE)][0];
 		assert.equal(match?.[0], due, due);
 	}
+});
+
+test('due notifications only fire for datetime dues crossed in the check window', () => {
+	const task = (due, completed = false) => ({
+		note_path: 'A.md',
+		note_title: 'A',
+		line: 1,
+		text: 'Ship',
+		completed,
+		due,
+		priority: null,
+	});
+	const since = new Date(2027, 0, 1, 10, 0).getTime();
+	const now = new Date(2027, 0, 1, 10, 5).getTime();
+	const tasks = [
+		task('2027-01-01T09:59'), // before window
+		task('2027-01-01T10:00'), // exactly at window start: already covered by the previous check
+		task('2027-01-01T10:03'), // inside window
+		task('2027-01-01T10:05'), // exactly now
+		task('2027-01-01T10:06'), // future
+		task('2027-01-01'), // date-only never notifies
+		task('2027-01-01T10:02', true), // completed
+		task(null),
+	];
+	const due = collectDueTaskNotifications(tasks, since, now);
+	assert.deepEqual(due.map((t) => t.due), ['2027-01-01T10:03', '2027-01-01T10:05']);
+});
+
+test('due notifications parse zoned datetimes as instants', () => {
+	const task = {
+		note_path: 'A.md',
+		note_title: 'A',
+		line: 1,
+		text: 'Ship',
+		completed: false,
+		due: '2027-01-01T01:03:00+09:00',
+		priority: null,
+	};
+	const instant = new Date('2027-01-01T01:03:00+09:00').getTime();
+	assert.equal(collectDueTaskNotifications([task], instant - 60_000, instant + 60_000).length, 1);
+	assert.equal(collectDueTaskNotifications([task], instant, instant + 60_000).length, 0);
 });
 
 test('task date keys use the local calendar rather than a locale-specific display string', () => {
