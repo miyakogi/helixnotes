@@ -835,14 +835,15 @@
 	</div>
 	{/if}
 
-	{#if isMobile || !$sidebarCollapsed}
-		{#if anyNavItem}
+	{#if anyNavItem}
 		<nav class="sidebar-nav">
 			{#if $appConfig?.show_all_notes !== false}
 			<button
 				class="nav-item"
 				class:active={$viewMode === 'all'}
 				onclick={selectAllNotes}
+				title={$ui("ui.all_notes")}
+				aria-label={$ui("ui.all_notes")}
 			>
 				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M16 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8z" />
@@ -857,6 +858,8 @@
 				class="nav-item"
 				class:active={$viewMode === 'quickaccess'}
 				onclick={selectQuickAccess}
+				title={$ui("ui.quick_access")}
+				aria-label={$ui("ui.quick_access")}
 			>
 				<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -870,6 +873,8 @@
 				class="nav-item"
 				class:active={$viewMode === 'tasks'}
 				onclick={selectTasks}
+				title={$ui("ui.tasks")}
+				aria-label={$ui("ui.tasks")}
 			>
 				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M9 11l3 3L22 4" />
@@ -884,6 +889,8 @@
 				class="nav-item"
 				class:active={$viewMode === 'daily'}
 				onclick={selectDaily}
+				title={$ui("ui.daily_notes")}
+				aria-label={$ui("ui.daily_notes")}
 			>
 				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
@@ -901,6 +908,8 @@
 				class:active={$viewMode === 'trash'}
 				onclick={selectTrash}
 				oncontextmenu={onTrashContextMenu}
+				title={$ui("ui.trash")}
+				aria-label={$ui("ui.trash")}
 			>
 				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" />
@@ -911,6 +920,7 @@
 		</nav>
 		{/if}
 
+	{#if isMobile || !$sidebarCollapsed}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="section" ondblclick={startNewNotebookFromSidebar}>
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1409,6 +1419,25 @@
 		margin-top: auto;
 		padding: 8px 4px;
 		border-top: none;
+	}
+
+	/* Collapsed rail: keep the top-nav icons reachable; clicking one switches the view
+	   without expanding the sidebar. */
+	.sidebar.collapsed .sidebar-nav {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 8px 4px;
+	}
+
+	.sidebar.collapsed .nav-item {
+		justify-content: center;
+		padding: 8px 0;
+		gap: 0;
+	}
+
+	.sidebar.collapsed .nav-item span {
+		display: none;
 	}
 
 	.sidebar.collapsed .sidebar-footer-right {
