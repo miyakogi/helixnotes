@@ -4014,6 +4014,25 @@
 		});
 	}
 
+	/**
+	 * Put the keyboard in the note that was just opened, so typing can start at once.
+	 * Desktop only (on a phone it would raise the soft keyboard), and never away from a field the
+	 * user is in. A read-only rich note is left alone: it has no caret to place.
+	 */
+	export function focusBody() {
+		if (isMobile) return;
+		const path = loadedPath;
+		// Wait a frame: the search panel or switcher that opened the note still holds focus until it closes.
+		requestAnimationFrame(() => {
+			if (editorDisposed || path !== loadedPath) return;
+			const active = document.activeElement;
+			if (active instanceof HTMLElement && !active.closest('.editor-body')
+				&& (active.matches('input, textarea, select') || active.isContentEditable)) return;
+			if ($sourceMode) source.focus();
+			else if (editor?.isEditable) editor.commands.focus(undefined, { scrollIntoView: false });
+		});
+	}
+
 	async function editorNavigateHistory(direction: -1 | 1) {
 		const isCurrent = beginEditorNoteNavigation();
 		const vault = $appConfig?.active_vault;
