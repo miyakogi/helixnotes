@@ -3894,6 +3894,21 @@
 				if (!current || !isOriginCurrent(origin, true)) return false;
 				if (savedContent) $activeNote = savedContent;
 				$editorDirty = false;
+				if (savedContent) {
+					// The save may have rewritten the body on disk (recurring-task
+					// spawn/removal). Adopt the saved content so the editor shows
+					// the same lines that are actually stored.
+					const stripOneTrailingNewline = (value: string) =>
+						value.endsWith('\n') ? value.slice(0, -1) : value;
+					const sentBody = stripOneTrailingNewline(body);
+					const savedBody = stripOneTrailingNewline(savedContent.content);
+					if (savedBody !== sentBody) {
+						// Reload without a task target: a target would discard the
+						// remembered scroll position and jump (or fail to find the
+						// spawned/removed line and land at the top of the note).
+						loadNote(path, savedContent.content);
+					}
+				}
 				return true;
 			}).catch((error) => reportSaveError(error, origin, attempt));
 		} catch (e) {

@@ -37,6 +37,14 @@ test('task decorations dim the full datetime due token, not just its date part',
   assert.deepEqual(tokens, ['!high', 'due:2026-12-14T15:00', 'due:2026-12-15']);
 });
 
+test('task decorations dim recur and until tokens', () => {
+  const doc = schema.node('doc', null, [
+    list(item(p('water due:2026-12-14T15:00 recur:weekly recur:banana until:2027-01-14 UNTIL:2028-01-14'))),
+  ]);
+  const tokens = buildTaskMetaDecorations(doc).find().map(({ from, to }) => doc.textBetween(from, to));
+  assert.deepEqual(tokens, ['due:2026-12-14T15:00', 'recur:weekly', 'recur:banana', 'until:2027-01-14', 'UNTIL:2028-01-14']);
+});
+
 test('placeholder follows an empty nested paragraph and disappears when that paragraph gains content', () => {
   const doc = schema.node('doc', null, [p('before'), list(item(p()))]);
   let emptyPosition;

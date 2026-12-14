@@ -1054,6 +1054,18 @@ pub(crate) fn commit_note(
     expected_raw: &str,
     max_versions: u32,
 ) -> Result<bool, String> {
+    let reconciled;
+    let body = match operations::read_vault_note(vault, path) {
+        Ok(existing) if existing.raw == expected_raw => {
+            reconciled = reconcile_recurring_tasks(
+                &existing.content,
+                body,
+                chrono::Local::now().date_naive(),
+            );
+            &reconciled
+        }
+        _ => body,
+    };
     if let Some(saved) = operations::save_note(vault, path, meta, body, expected_raw)? {
         crate::history::maybe_snapshot(vault, &saved.id, &saved.previous_raw, max_versions);
         index_note_bg(search, path);
@@ -2097,20 +2109,30 @@ fn scan_tasks(vault_path: &str, note_path: Option<&str>) -> Result<Vec<TaskItem>
         .collect())
 }
 
+use std::sync::LazyLock;
+
+static TASK_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^\s*[-*]\s\[([ xX])\]\s+(.+?)\s*$").unwrap());
+static DUE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"\bdue:(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)\b",
+    )
+    .unwrap()
+});
+static PRIORITY_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)(?:^|\s)!(high|medium|med|low)\b").unwrap());
+static RECUR_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)\brecur:(daily|weekly|monthly|yearly)\b").unwrap());
+/// Any `recur:` token, valid value or not; keeps invalid tokens out of task display text.
+static RECUR_TOKEN_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)\brecur:\w+\b").unwrap());
+static UNTIL_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)\buntil:(\d{4}-\d{2}-\d{2})\b").unwrap());
+/// `recur:` token plus its separating space, for rewriting a task line in place.
+static SET_RECUR_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)(?:^|\s)recur:\w+").unwrap());
+
 fn parse_note_tasks(note_path: &str, note_title: &str, body: &str) -> Vec<TaskItem> {
-    use std::sync::LazyLock;
-
-    static TASK_RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^\s*[-*]\s\[([ xX])\]\s+(.+?)\s*$").unwrap());
-    static DUE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(
-            r"\bdue:(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)\b",
-        )
-        .unwrap()
-    });
-    static PRIORITY_RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)(?:^|\s)!(high|medium|med|low)\b").unwrap());
-
     let mut tasks = Vec::new();
     for (line_number, line) in body.lines().enumerate() {
         let Some(caps) = TASK_RE.captures(line) else {
@@ -2129,7 +2151,12 @@ fn parse_note_tasks(note_path: &str, note_title: &str, body: &str) -> Vec<TaskIt
                 priority
             }
         });
+        let recur = RECUR_RE
+            .captures(content)
+            .map(|captures| captures[1].to_lowercase());
         let text = DUE_RE.replace_all(content, "");
+        let text = RECUR_TOKEN_RE.replace_all(&text, "");
+        let text = UNTIL_RE.replace_all(&text, "");
         let text = PRIORITY_RE.replace_all(&text, " ");
         tasks.push(TaskItem {
             note_path: note_path.to_string(),
@@ -2139,6 +2166,7 @@ fn parse_note_tasks(note_path: &str, note_title: &str, body: &str) -> Vec<TaskIt
             text: text.split_whitespace().collect::<Vec<_>>().join(" "),
             completed,
             due,
+            recur,
             priority,
         });
     }
@@ -2474,7 +2502,11 @@ mod dot_named_vault_tests {
 
 #[cfg(test)]
 mod task_tests {
-    use super::{scan_tasks, set_due_on_line};
+    use super::{
+        next_recurring_line, parse_note_tasks, reconcile_recurring_tasks,
+        remove_spawned_recurring_line, scan_tasks, set_due_on_line, set_recur_on_line,
+    };
+    use chrono::NaiveDate;
 
     #[test]
     fn targeted_task_scan_limits_results_and_keeps_task_metadata() {
@@ -2552,6 +2584,170 @@ mod task_tests {
     }
 
     #[test]
+    fn task_scan_parses_recur_values_and_strips_the_token_from_text() {
+        let body = "- [ ] Water due:2026-12-14 recur:weekly until:2027-01-14\n- [ ] Gym recur:monthly\n- [ ] Bad recur:banana due:2026-12-14T15:00\n- [ ] Caps UNTIL:2027-01-14 due:2026-12-14\n";
+        let tasks = parse_note_tasks("A.md", "A", body);
+        assert_eq!(tasks.len(), 4);
+        assert_eq!(tasks[0].recur.as_deref(), Some("weekly"));
+        assert_eq!(tasks[0].text, "Water");
+        assert_eq!(tasks[1].recur.as_deref(), Some("monthly"));
+        assert_eq!(tasks[1].due, None);
+        assert_eq!(tasks[2].recur, None);
+        assert_eq!(tasks[2].text, "Bad");
+        assert_eq!(tasks[3].text, "Caps");
+    }
+
+    #[test]
+    fn next_recurring_line_advances_by_interval_and_skips_the_past() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert_eq!(
+            next_recurring_line("- [x] Water due:2026-12-20 recur:weekly", today).as_deref(),
+            Some("- [ ] Water due:2026-12-27 recur:weekly")
+        );
+        assert_eq!(
+            next_recurring_line("- [x] Water due:2026-11-30 recur:weekly", today).as_deref(),
+            Some("- [ ] Water due:2026-12-21 recur:weekly")
+        );
+        assert_eq!(
+            next_recurring_line("- [x] Gym due:2026-12-14T15:00 recur:daily", today).as_deref(),
+            Some("- [ ] Gym due:2026-12-15T15:00 recur:daily")
+        );
+        assert_eq!(
+            next_recurring_line("- [x] No due recur:monthly", today).as_deref(),
+            Some("- [ ] No due recur:monthly due:2027-01-14")
+        );
+    }
+
+    #[test]
+    fn next_recurring_line_clamps_month_and_leap_day() {
+        let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        assert_eq!(
+            next_recurring_line("- [x] Rent due:2026-01-31 recur:monthly", today).as_deref(),
+            Some("- [ ] Rent due:2026-02-28 recur:monthly")
+        );
+        let today = NaiveDate::from_ymd_opt(2028, 1, 1).unwrap();
+        assert_eq!(
+            next_recurring_line("- [x] Leap due:2028-02-29 recur:yearly", today).as_deref(),
+            Some("- [ ] Leap due:2029-02-28 recur:yearly")
+        );
+    }
+
+    #[test]
+    fn next_recurring_line_respects_until_and_requires_recur() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert_eq!(
+            next_recurring_line(
+                "- [x] Water due:2026-12-20 recur:weekly until:2026-12-26",
+                today
+            ),
+            None
+        );
+        assert_eq!(
+            next_recurring_line(
+                "- [x] Water due:2026-12-20 recur:weekly UNTIL:2026-12-26",
+                today
+            ),
+            None
+        );
+        assert_eq!(
+            next_recurring_line(
+                "- [x] Water due:2026-12-20 recur:weekly until:2026-12-27",
+                today
+            )
+            .as_deref(),
+            Some("- [ ] Water due:2026-12-27 recur:weekly until:2026-12-27")
+        );
+        assert_eq!(
+            next_recurring_line("- [x] Plain due:2026-12-20", today),
+            None
+        );
+    }
+
+    #[test]
+    fn set_recur_on_line_replaces_and_clears_the_token() {
+        assert_eq!(
+            set_recur_on_line("- [ ] Water due:2026-12-14 recur:daily", Some("weekly")),
+            "- [ ] Water due:2026-12-14 recur:weekly"
+        );
+        assert_eq!(
+            set_recur_on_line("- [ ] Water", Some("monthly")),
+            "- [ ] Water recur:monthly"
+        );
+        assert_eq!(
+            set_recur_on_line("- [ ] Water recur:daily", None),
+            "- [ ] Water"
+        );
+        assert_eq!(
+            set_recur_on_line("- [ ] Water recur:banana", Some("daily")),
+            "- [ ] Water recur:daily"
+        );
+    }
+
+    #[test]
+    fn removing_spawned_recurring_line_only_deletes_the_unmodified_next_occurrence() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+
+        let mut lines = vec![
+            "- [ ] Water due:2026-12-20 recur:weekly".to_string(),
+            "- [ ] Water due:2026-12-27 recur:weekly".to_string(),
+            "- [ ] Other".to_string(),
+        ];
+        remove_spawned_recurring_line(&mut lines, 0, today);
+        assert_eq!(
+            lines,
+            ["- [ ] Water due:2026-12-20 recur:weekly", "- [ ] Other",]
+        );
+
+        let mut edited = vec![
+            "- [ ] Water due:2026-12-20 recur:weekly".to_string(),
+            "- [ ] Water plants due:2026-12-27 recur:weekly".to_string(),
+        ];
+        remove_spawned_recurring_line(&mut edited, 0, today);
+        assert_eq!(edited.len(), 2);
+    }
+
+    #[test]
+    fn reconcile_spawns_next_occurrence_when_editor_checks_a_recurring_task() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let old_body = "- [ ] Water due:2026-12-20 recur:weekly\n- [ ] Other\n";
+        let new_body = "- [x] Water due:2026-12-20 recur:weekly\n- [ ] Other\n";
+        assert_eq!(
+            reconcile_recurring_tasks(old_body, new_body, today),
+            "- [x] Water due:2026-12-20 recur:weekly\n- [ ] Water due:2026-12-27 recur:weekly\n- [ ] Other\n"
+        );
+    }
+
+    #[test]
+    fn reconcile_removes_spawned_occurrence_when_editor_unchecks() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let old_body =
+            "- [x] Water due:2026-12-20 recur:weekly\n- [ ] Water due:2026-12-27 recur:weekly\n";
+        let new_body =
+            "- [ ] Water due:2026-12-20 recur:weekly\n- [ ] Water due:2026-12-27 recur:weekly\n";
+        assert_eq!(
+            reconcile_recurring_tasks(old_body, new_body, today),
+            "- [ ] Water due:2026-12-20 recur:weekly\n"
+        );
+    }
+
+    #[test]
+    fn reconcile_keeps_edited_spawn_and_unchanged_bodies() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let old_body = "- [x] Water due:2026-12-20 recur:weekly\n- [ ] Water plants due:2026-12-27 recur:weekly\n";
+        let new_body = "- [ ] Water due:2026-12-20 recur:weekly\n- [ ] Water plants due:2026-12-27 recur:weekly\n";
+        assert_eq!(
+            reconcile_recurring_tasks(old_body, new_body, today),
+            new_body
+        );
+
+        let unchanged = "- [ ] Water due:2026-12-20 recur:weekly\n";
+        assert_eq!(
+            reconcile_recurring_tasks(unchanged, unchanged, today),
+            unchanged
+        );
+    }
+
+    #[test]
     fn targeted_task_scan_rejects_notes_outside_the_active_vault() {
         let root = tempfile::tempdir().unwrap();
         let vault = root.path().join("vault");
@@ -2613,6 +2809,226 @@ pub async fn set_task_done(
         return Ok(()); // already in the desired state
     }
     lines[idx] = toggled;
+    if done {
+        if let Some(next_line) =
+            next_recurring_line(&lines[idx].clone(), chrono::Local::now().date_naive())
+        {
+            lines.insert(idx + 1, next_line);
+        }
+    } else {
+        remove_spawned_recurring_line(&mut lines, idx, chrono::Local::now().date_naive());
+    }
+    let mut new_body = lines.join("\n");
+    if body.ends_with('\n') && !new_body.ends_with('\n') {
+        new_body.push('\n');
+    }
+    if operations::save_note(&vault_path, &note_path, &meta, &new_body, &raw)?.is_some() {
+        index_note_bg(search, &note_path);
+    }
+    Ok(())
+}
+
+fn advance_recurring_date(date: chrono::NaiveDate, recur: &str) -> Option<chrono::NaiveDate> {
+    use chrono::Months;
+    match recur {
+        "daily" => date.checked_add_days(chrono::Days::new(1)),
+        "weekly" => date.checked_add_days(chrono::Days::new(7)),
+        "monthly" => date.checked_add_months(Months::new(1)),
+        "yearly" => date.checked_add_months(Months::new(12)),
+        _ => None,
+    }
+}
+
+/// Build the next occurrence line for a just-completed recurring task, or None
+/// when the task does not recur or its `until:` end date has passed. The next
+/// due date advances from the previous due date until it is in the future
+/// (missed occurrences are skipped, never back-filled); a task without a due
+/// date starts from today. Any time/zone suffix on the old due value is kept.
+fn next_recurring_line(line: &str, today: chrono::NaiveDate) -> Option<String> {
+    let recur_captures = RECUR_RE.captures(line)?;
+    let recur = recur_captures[1].to_lowercase();
+
+    let (base_date, suffix) = match DUE_RE.captures(line) {
+        Some(captures) => {
+            let full = &captures[1];
+            (
+                chrono::NaiveDate::parse_from_str(&full[..10], "%Y-%m-%d").ok()?,
+                full[10..].to_string(),
+            )
+        }
+        None => (today, String::new()),
+    };
+
+    let mut candidate = advance_recurring_date(base_date, &recur)?;
+    let mut attempts = 0;
+    while candidate <= today {
+        candidate = advance_recurring_date(candidate, &recur)?;
+        attempts += 1;
+        if attempts > 100_000 {
+            return None;
+        }
+    }
+
+    if let Some(captures) = UNTIL_RE.captures(line) {
+        let until = chrono::NaiveDate::parse_from_str(&captures[1], "%Y-%m-%d").ok()?;
+        if candidate > until {
+            return None;
+        }
+    }
+
+    let next_due = format!("{}{}", candidate.format("%Y-%m-%d"), suffix);
+    let unchecked = toggle_checkbox_line(line, false);
+    Some(if DUE_RE.is_match(line) {
+        DUE_RE
+            .replace(&unchecked, format!("due:{next_due}"))
+            .to_string()
+    } else {
+        format!("{} due:{}", unchecked.trim_end(), next_due)
+    })
+}
+
+/// Apply recurring-task transitions detected between two note bodies: checking
+/// a recurring task in the editor spawns its next occurrence right after it,
+/// and unchecking removes a still-unmodified spawned occurrence. Tasks whose
+/// text or metadata changed alongside the checkbox are left alone.
+fn reconcile_recurring_tasks(old_body: &str, new_body: &str, today: chrono::NaiveDate) -> String {
+    let old_tasks = parse_note_tasks("", "", old_body);
+    if old_tasks.iter().all(|task| task.recur.is_none()) {
+        return new_body.to_string();
+    }
+    let new_tasks = parse_note_tasks("", "", new_body);
+    let mut lines: Vec<String> = new_body.lines().map(|line| line.to_string()).collect();
+    let trailing_newline = new_body.ends_with('\n');
+
+    enum RecurOp {
+        Insert { at: usize, line: String },
+        Remove { at: usize },
+    }
+    impl RecurOp {
+        fn at(&self) -> usize {
+            match self {
+                Self::Insert { at, .. } | Self::Remove { at } => *at,
+            }
+        }
+    }
+    let mut used = vec![false; new_tasks.len()];
+    let mut ops: Vec<RecurOp> = Vec::new();
+    for old in &old_tasks {
+        if old.recur.is_none() {
+            continue;
+        }
+        let Some((new_idx, new_task)) = new_tasks.iter().enumerate().find(|(index, task)| {
+            !used[*index]
+                && task.text == old.text
+                && task.due == old.due
+                && task.recur == old.recur
+                && task.priority == old.priority
+        }) else {
+            continue;
+        };
+        used[new_idx] = true;
+        if old.completed == new_task.completed {
+            continue;
+        }
+        if new_task.completed {
+            if let Some(next) = next_recurring_line(&old.raw_line, today) {
+                if lines.get(new_task.line + 1) != Some(&next) {
+                    ops.push(RecurOp::Insert {
+                        at: new_task.line + 1,
+                        line: next,
+                    });
+                }
+            }
+        } else if let Some(expected) = next_recurring_line(&old.raw_line, today) {
+            if lines.get(new_task.line + 1) == Some(&expected) {
+                ops.push(RecurOp::Remove {
+                    at: new_task.line + 1,
+                });
+            }
+        }
+    }
+
+    ops.sort_by_key(|op| std::cmp::Reverse(op.at()));
+    for op in ops {
+        match op {
+            RecurOp::Insert { at, line } => {
+                lines.insert(at, line);
+            }
+            RecurOp::Remove { at } => {
+                lines.remove(at);
+            }
+        }
+    }
+
+    let mut reconciled = lines.join("\n");
+    if trailing_newline && !reconciled.ends_with('\n') {
+        reconciled.push('\n');
+    }
+    reconciled
+}
+
+/// Remove the next occurrence spawned for the completed task at `idx`, but
+/// only when it is still exactly the line completion would have generated.
+fn remove_spawned_recurring_line(lines: &mut Vec<String>, idx: usize, today: chrono::NaiveDate) {
+    let Some(current) = lines.get(idx).cloned() else {
+        return;
+    };
+    let Some(expected) = next_recurring_line(&current, today) else {
+        return;
+    };
+    if lines.get(idx + 1) == Some(&expected) {
+        lines.remove(idx + 1);
+    }
+}
+
+fn set_recur_on_line(line: &str, recur: Option<&str>) -> String {
+    let stripped = SET_RECUR_RE.replace_all(line, "").to_string();
+    let stripped = stripped.trim_end();
+    match recur {
+        Some(value) => format!("{} recur:{}", stripped, value),
+        None => stripped.to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn set_task_recur(
+    state: State<'_, AppState>,
+    vault_path: String,
+    note_path: String,
+    line: usize,
+    raw_line: String,
+    recur: Option<String>,
+) -> Result<(), String> {
+    // Validate value; None/empty clears the recurrence.
+    let recur_val: Option<&str> = match recur.as_deref() {
+        None | Some("") => None,
+        Some(value @ ("daily" | "weekly" | "monthly" | "yearly")) => Some(value),
+        Some(_) => return Err("Invalid recurrence".to_string()),
+    };
+
+    let search = state.vault_snapshot(&vault_path)?;
+    let _write_guard = state.note_save.lock().await;
+    let NoteContent {
+        meta,
+        content: body,
+        raw,
+        ..
+    } = operations::read_vault_note(&vault_path, &note_path)?;
+    let mut lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
+    let idx = if lines.get(line).map(|l| *l == raw_line).unwrap_or(false) {
+        line
+    } else {
+        lines
+            .iter()
+            .position(|l| *l == raw_line)
+            .ok_or("Task line not found (note changed)")?
+    };
+
+    let updated = set_recur_on_line(&lines[idx], recur_val);
+    if updated == lines[idx] {
+        return Ok(());
+    }
+    lines[idx] = updated;
     let mut new_body = lines.join("\n");
     if body.ends_with('\n') && !new_body.ends_with('\n') {
         new_body.push('\n');

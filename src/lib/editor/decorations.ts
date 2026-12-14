@@ -39,6 +39,8 @@ export function buildCodeCopyDecorations(doc: ProseMirrorNode): DecorationSet {
 
 const priority = /(^|\s)(!(?:high|medium|med|low))\b/gi;
 const due = TASK_DUE_DECORATION_RE;
+const recur = /\brecur:\w+/gi;
+const until = /\buntil:\d{4}-\d{2}-\d{2}\b/gi;
 
 export function buildTaskMetaDecorations(doc: ProseMirrorNode): DecorationSet {
 	const decorations: Decoration[] = [];
@@ -53,9 +55,11 @@ export function buildTaskMetaDecorations(doc: ProseMirrorNode): DecorationSet {
 				const from = start + match.index! + match[1].length;
 				decorations.push(Decoration.inline(from, from + match[2].length, { class: 'task-meta-dim' }));
 			}
-			for (const match of child.text.matchAll(due)) {
-				const from = start + match.index!;
-				decorations.push(Decoration.inline(from, from + match[0].length, { class: 'task-meta-dim' }));
+			for (const pattern of [due, recur, until]) {
+				for (const match of child.text.matchAll(pattern)) {
+					const from = start + match.index!;
+					decorations.push(Decoration.inline(from, from + match[0].length, { class: 'task-meta-dim' }));
+				}
 			}
 		});
 		return false;

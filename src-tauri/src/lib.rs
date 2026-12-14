@@ -230,6 +230,7 @@ pub fn run() {
             commands::set_task_done,
             commands::set_task_priority,
             commands::set_task_due,
+            commands::set_task_recur,
             commands::search_notes,
             commands::reindex,
             commands::get_trash,

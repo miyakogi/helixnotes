@@ -20,11 +20,12 @@
 		type TaskDueFilter,
 	} from '$lib/utils/task-filter';
 
-	let { onOpenTask = (_t: TaskItem) => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {} }: {
+	let { onOpenTask = (_t: TaskItem) => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {}, onSetTaskRecur = async (_t: TaskItem, _r: string | null) => {} }: {
 		onOpenTask?: (t: TaskItem) => void;
 		onToggleTask?: (t: TaskItem) => Promise<void>;
 		onSetTaskPriority?: (t: TaskItem, p: string | null) => Promise<void>;
 		onSetTaskDue?: (t: TaskItem, d: string | null) => Promise<void>;
+		onSetTaskRecur?: (t: TaskItem, r: string | null) => Promise<void>;
 	} = $props();
 
 	let tasks = $state<TaskItem[]>([]);
@@ -205,6 +206,12 @@
 		await loadNote(t.note_path);
 	}
 
+	async function chooseRecur(t: TaskItem, r: string | null) {
+		dueMenuFor = null;
+		await onSetTaskRecur(t, r);
+		await loadNote(t.note_path);
+	}
+
 	// ── Calendar ──
 	// Layout persists per-vault (tasksLayout store -> VaultState). Android is always List.
 	const viewLayout = $derived(isAndroid ? 'list' : $tasksLayout);
@@ -373,6 +380,19 @@
 									onclick={(e) => e.stopPropagation()}
 									onchange={(e) => { e.stopPropagation(); applyDueInputs(t); }}
 								/>
+								<select
+									class="due-input"
+									value={t.recur ?? ''}
+									aria-label={$ui("ui.recur_none")}
+									onclick={(e) => e.stopPropagation()}
+									onchange={(e) => { e.stopPropagation(); chooseRecur(t, (e.target as HTMLSelectElement).value || null); }}
+								>
+									<option value="">{$ui("ui.recur_none")}</option>
+									<option value="daily">{$ui("ui.recur_daily")}</option>
+									<option value="weekly">{$ui("ui.recur_weekly")}</option>
+									<option value="monthly">{$ui("ui.recur_monthly")}</option>
+									<option value="yearly">{$ui("ui.recur_yearly")}</option>
+								</select>
 								{#if t.due}<button class="prio-opt prio-clear" onclick={(e) => { e.stopPropagation(); chooseDue(t, null); }}>{$ui("ui.clear")}</button>{/if}
 							</div>
 						{/if}

@@ -1236,5 +1236,10 @@
   "ui.discrete_wheel_scrolling_desc": "Scroll in fixed steps instead of smooth pixel scrolling",
   "ui.task_due_notifications": "Task due notifications",
   "ui.task_due_notifications_desc": "Notify at the due time of tasks with a time of day (app must be running)",
-  "ui.task_due": "Task due"
+  "ui.task_due": "Task due",
+  "ui.recur_none": "No recurrence",
+  "ui.recur_daily": "Daily",
+  "ui.recur_weekly": "Weekly",
+  "ui.recur_monthly": "Monthly",
+  "ui.recur_yearly": "Yearly"
 }

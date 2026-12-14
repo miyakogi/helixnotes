@@ -634,6 +634,16 @@ export async function setTaskDue(
   return invoke("set_task_due", { vaultPath, notePath, line, rawLine, due });
 }
 
+export async function setTaskRecur(
+  vaultPath: string,
+  notePath: string,
+  line: number,
+  rawLine: string,
+  recur: string | null,
+): Promise<void> {
+  return invoke("set_task_recur", { vaultPath, notePath, line, rawLine, recur });
+}
+
 // ── Sync (WebDAV) ──
 
 export async function setSyncSettings(
