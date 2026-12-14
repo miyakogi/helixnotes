@@ -50,7 +50,8 @@
 		notebooks,
 		rootNoteCount,
 		viewMode,
-		sortMode,
+		defaultSortMode,
+		viewSortModes,
 		groupNotesByDate,
 		tasksLayout,
 		tasksHideCompleted,
@@ -96,6 +97,7 @@
 	import { beginNoteNavigation, isCurrentNoteNavigation, cancelNoteNavigation } from '$lib/utils/note-navigation';
 	import { registerMcpReadiness, mcpBusy } from '$lib/utils/mcp-editor';
 	import { isPathInDirectory, isTrashedNote } from '$lib/utils/paths';
+	import { isSortMode, sanitizeViewSorts } from '$lib/utils/view-sort';
 	import { get } from 'svelte/store';
 	import type { VaultState, FileEvent, NotebookEntry, NoteEntry, TaskItem, SearchResult } from '$lib/types';
 	import { completeWindowClose, cancelWindowClose } from '$lib/api';
@@ -555,7 +557,8 @@
 			notebook_sort_mode: $notebookSortMode,
 			notebook_order: $notebookOrder,
 			note_order: $noteOrder,
-			sort_mode: $sortMode,
+			sort_mode: $defaultSortMode,
+			view_sort_modes: $viewSortModes,
 			group_notes_by_date: $groupNotesByDate,
 			last_view_mode: $viewMode,
 			last_notebook: $activeNotebook?.relative_path ?? null,
@@ -1092,7 +1095,8 @@
 	});
 
 	$effect(() => {
-		$sortMode;
+		$defaultSortMode;
+		$viewSortModes;
 		$groupNotesByDate;
 		$tasksLayout;
 		$tasksHideCompleted;
@@ -1232,7 +1236,8 @@
 			$notebookSortMode = state.notebook_sort_mode === 'manual' ? 'manual' : 'alphabetical';
 			$notebookOrder = state.notebook_order ?? {};
 			$noteOrder = state.note_order ?? {};
-			if (state.sort_mode === 'created' || state.sort_mode === 'title' || state.sort_mode === 'modified' || state.sort_mode === 'custom') $sortMode = state.sort_mode;
+			if (isSortMode(state.sort_mode)) $defaultSortMode = state.sort_mode;
+			$viewSortModes = sanitizeViewSorts(state.view_sort_modes);
 			if (typeof state.group_notes_by_date === 'boolean') $groupNotesByDate = state.group_notes_by_date;
 			if (state.tasks_layout === 'calendar' || state.tasks_layout === 'list') $tasksLayout = state.tasks_layout;
 			if (typeof state.tasks_hide_completed === 'boolean') $tasksHideCompleted = state.tasks_hide_completed;

@@ -200,6 +200,7 @@ export interface VaultState {
   notebook_order?: Record<string, number>;
   note_order?: Record<string, number>;
   sort_mode?: string;
+  view_sort_modes?: Record<string, string>;
   group_notes_by_date?: boolean;
   last_view_mode?: string;
   last_notebook?: string | null;

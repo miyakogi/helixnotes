@@ -465,6 +465,9 @@ pub struct VaultState {
     pub note_order: std::collections::HashMap<String, i32>,
     #[serde(default)]
     pub sort_mode: String,
+    /// Note sort remembered per view; a missing key means `sort_mode`.
+    #[serde(default)]
+    pub view_sort_modes: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub last_view_mode: String,
     #[serde(default)]
@@ -495,6 +498,7 @@ impl Default for VaultState {
             notebook_order: std::collections::HashMap::new(),
             note_order: std::collections::HashMap::new(),
             sort_mode: String::new(),
+            view_sort_modes: std::collections::HashMap::new(),
             last_view_mode: String::new(),
             last_notebook: None,
             last_tag: None,
