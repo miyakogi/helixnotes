@@ -148,6 +148,8 @@
 	let trashContextMenu = $state<{ x: number; y: number } | null>(null);
 	let tagsCollapsed = $state(true);
 	let tagContextMenu = $state<{ x: number; y: number; tag: string } | null>(null);
+	let tagsOpen = $state(false);
+	let tagsPopoverPos = $state({ left: 52, top: 8 });
 	let stylePickerTag = $state<string | null>(null);
 	let deleteConfirm = $state<NotebookEntry | null>(null);
 	function toggleCollapse(nb: NotebookEntry, e: Event) {
@@ -265,8 +267,26 @@
 		$viewMode = 'tag';
 		$activeTag = tag;
 		$activeNotebook = null;
+		tagsOpen = false;
 		onViewChanged();
 	}
+
+	function toggleTagsPopover(e: MouseEvent) {
+		if (tagsOpen) {
+			tagsOpen = false;
+			return;
+		}
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		tagsPopoverPos = {
+			left: rect.right + 8,
+			top: Math.max(8, Math.min(rect.top, Math.max(8, window.innerHeight - 428))),
+		};
+		tagsOpen = true;
+	}
+
+	$effect(() => {
+		if (!$sidebarCollapsed) tagsOpen = false;
+	});
 
 	function selectQuickAccess() {
 		$viewMode = 'quickaccess';
@@ -805,14 +825,16 @@
 
 
 	// Close context menu on click outside
-	function handleWindowClick() {
+	function handleWindowClick(e: MouseEvent) {
 		if (contextMenu) contextMenu = null;
 		if (trashContextMenu) trashContextMenu = null;
 		if (tagContextMenu) tagContextMenu = null;
+		const target = e.target as Element | null;
+		if (tagsOpen && !target?.closest('.tags-popover, .rail-tags-btn')) tagsOpen = false;
 	}
 </script>
 
-<svelte:window onclick={handleWindowClick} onkeydown={(e) => { if (e.key === 'Escape') { iconPickerNotebook = null; tagContextMenu = null; } }} />
+<svelte:window onclick={handleWindowClick} onkeydown={(e) => { if (e.key === 'Escape') { iconPickerNotebook = null; tagContextMenu = null; tagsOpen = false; } }} />
 
 <aside class="sidebar" class:collapsed={!isMobile && $sidebarCollapsed} class:mobile={isMobile} class:nav-empty={!anyNavItem}>
 	{#if !isMobile}
@@ -920,6 +942,24 @@
 		</nav>
 		{/if}
 
+	{#if tagsOpen && $sidebarCollapsed && !isMobile}
+		<div
+			class="tags-popover"
+			style:left={`${tagsPopoverPos.left}px`}
+			style:top={`${tagsPopoverPos.top}px`}
+		>
+			<div class="tags-popover-header">
+				<span>{$ui("ui.tags_848eed")}</span>
+				<span class="tag-count">{$tags.length}</span>
+			</div>
+			<div class="tags-popover-list">
+				{#each $tags as [tag, count] (tag)}
+					{@render tagRow(tag, count)}
+				{/each}
+			</div>
+		</div>
+	{/if}
+
 	{#if isMobile || !$sidebarCollapsed}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="section" ondblclick={startNewNotebookFromSidebar}>
@@ -1007,7 +1047,7 @@
 		{#if isMobile && $tags.length > 0}
 				<div class="tags-section-inline">
 					<button class="section-header" onclick={() => tagsCollapsed = !tagsCollapsed}>
-						<span class="section-title">{$ui("ui.tags_848eed")}</span>
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></svg><span class="section-title">{$ui("ui.tags_848eed")}</span>
 						<span class="tag-count" style="margin-left: auto">{$tags.length}</span>
 					</button>
 					{#if !tagsCollapsed}
@@ -1024,7 +1064,7 @@
 		{#if !isMobile && $tags.length > 0}
 			<div class="tags-section">
 				<button class="section-header" onclick={() => tagsCollapsed = !tagsCollapsed}>
-					<span class="section-title">{$ui("ui.tags_848eed")}</span>
+					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></svg><span class="section-title">{$ui("ui.tags_848eed")}</span>
 					<span class="tag-count" style="margin-left: auto">{$tags.length}</span>
 				</button>
 				{#if !tagsCollapsed}
@@ -1039,6 +1079,22 @@
 	{/if}
 
 		<div class="sidebar-footer">
+			{#if !isMobile && $sidebarCollapsed && $tags.length > 0}
+				<button
+					class="icon-btn rail-tags-btn"
+					class:active={tagsOpen}
+					onclick={toggleTagsPopover}
+					title={$ui("ui.tags_848eed")}
+					aria-label={$ui("ui.tags_848eed")}
+					aria-expanded={tagsOpen}
+					aria-haspopup="menu"
+				>
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" />
+						<circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />
+					</svg>
+				</button>
+			{/if}
 			<button class="icon-btn" onclick={() => ($showInfo = true)} title={$ui("ui.info")}>
 				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<circle cx="12" cy="12" r="10" />
@@ -1440,6 +1496,45 @@
 		display: none;
 	}
 
+	.rail-tags-btn.active {
+		background: var(--accent-light);
+		color: var(--text-accent);
+	}
+
+	.tags-popover {
+		position: fixed;
+		z-index: 1000;
+		width: 220px;
+		max-height: min(60vh, 420px);
+		display: flex;
+		flex-direction: column;
+		background: var(--bg-primary);
+		border: 1px solid var(--border-color);
+		border-radius: 10px;
+		box-shadow: var(--shadow-lg);
+		overflow: hidden;
+	}
+
+	.tags-popover-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 8px 12px;
+		border-bottom: 1px solid var(--border-light);
+		font-size: 12px;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--text-tertiary);
+		flex-shrink: 0;
+	}
+
+	.tags-popover-list {
+		overflow-y: auto;
+		padding: 6px;
+		min-height: 0;
+	}
+
 	.sidebar.collapsed .sidebar-footer-right {
 		flex-direction: column;
 	}
@@ -1511,6 +1606,11 @@
 		padding: 4px 0;
 		max-height: 30%;
 		overflow-y: auto;
+	}
+
+	.tags-section .section-header,
+	.tags-section-inline .section-header {
+		gap: 6px;
 	}
 
 	.section-header {
