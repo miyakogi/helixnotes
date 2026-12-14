@@ -29,8 +29,8 @@
 	import katex from 'katex';
 	import 'katex/dist/katex.min.css';
 	import { Extension, Node as TiptapNode, Mark as TiptapMark, mergeAttributes } from '@tiptap/core';
-	import { Plugin, PluginKey, EditorState, Selection, TextSelection } from '@tiptap/pm/state';
-	import { Decoration, DecorationSet } from '@tiptap/pm/view';
+	import { Plugin, PluginKey, EditorState, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
+	import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 	import { DOMParser as PMDOMParser, DOMSerializer, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 	import { convertFileSrc } from '@tauri-apps/api/core';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -1410,6 +1410,14 @@
 		},
 	});
 
+	/** Replaces the callout at `pos` with the blocks inside it and puts the caret at their start. */
+	function unwrapCallout(view: EditorView, pos: number) {
+		const callout = view.state.doc.nodeAt(pos);
+		if (callout?.type.name !== 'callout') return;
+		const tr = view.state.tr.replaceWith(pos, pos + callout.nodeSize, callout.content);
+		view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1))).scrollIntoView());
+	}
+
 	const Callout = TiptapNode.create({
 		name: 'callout',
 		group: 'block',
@@ -1444,6 +1452,33 @@
 		},
 		renderHTML({ node, HTMLAttributes }) {
 			return ['div', mergeAttributes(HTMLAttributes, { class: 'callout', 'data-callout-group': calloutGroup(node.attrs.type) }), 0];
+		},
+		addKeyboardShortcuts() {
+			return {
+				Backspace: () => {
+					const { state, view } = this.editor;
+					const { empty, $anchor: anchor } = state.selection;
+					if (!empty || anchor.depth < 1 || anchor.parentOffset !== 0 || !anchor.parent.isTextblock) return false;
+					// At the very start of a callout: remove the callout and keep everything in it. The
+					// stock handler lifted out only the first block and left the rest in the callout.
+					const depth = anchor.depth - 1;
+					if (depth >= 1 && anchor.node(depth).type.name === 'callout' && anchor.index(depth) === 0) {
+						unwrapCallout(view, anchor.before(depth));
+						return true;
+					}
+					// Below a folded callout: the stock handler moved the line into the hidden body, where
+					// it vanished from view. Select the callout instead, so the next Backspace deletes it.
+					const blockStart = anchor.before();
+					const before = state.doc.resolve(blockStart).nodeBefore;
+					if (before?.type.name !== 'callout') return false;
+					const calloutPos = blockStart - before.nodeSize;
+					if (!(view.nodeDOM(calloutPos) as HTMLElement | null)?.classList.contains('is-folded')) return false;
+					const tr = state.tr;
+					if (anchor.parent.content.size === 0) tr.delete(blockStart, anchor.after());
+					view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, calloutPos)).scrollIntoView());
+					return true;
+				},
+			};
 		},
 		addNodeView() {
 			return ({ node, getPos, editor }) => {
@@ -1502,6 +1537,16 @@
 				titleInput.addEventListener('blur', commitTitle);
 				titleInput.addEventListener('keydown', (e) => {
 					if (e.key === 'Enter') { e.preventDefault(); commitTitle(); titleInput.blur(); editor.commands.focus(); }
+					// Backspace in an empty title removes the callout and keeps its text. Not while the key
+					// is held down, so that erasing a title does not take the callout with it.
+					if (e.key === 'Backspace' && !e.repeat && titleInput.value === '' && editor.isEditable && typeof getPos === 'function') {
+						const pos = getPos();
+						if (pos == null) return;
+						e.preventDefault();
+						titleDirty = false;
+						unwrapCallout(editor.view, pos);
+						editor.view.focus();
+					}
 				});
 
 				foldBtn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -1555,7 +1600,8 @@
 	 * The body of a collapsible section is isolating, so Backspace at its start did nothing and the
 	 * caret could never leave it: a section could not be removed from inside, least of all when
 	 * nothing sits above it. Backspace there now steps back into the summary, where the stock
-	 * handler deletes text and then unwraps the section; a section with nothing in it is removed.
+	 * handler deletes text and then unwraps the section; a section with nothing in it is removed,
+	 * from its body and from its summary alike.
 	 */
 	const DetailsWithBodyBackspace = Details.extend({
 		addKeyboardShortcuts() {
@@ -1566,20 +1612,25 @@
 					const { state, view } = this.editor;
 					const { empty, $anchor: anchor } = state.selection;
 					const depth = anchor.depth - 1;
-					if (empty && anchor.parentOffset === 0 && depth >= 1 && anchor.node(depth).type.name === 'detailsContent' && anchor.index(depth) === 0) {
-						const content = anchor.node(depth);
-						const details = anchor.node(depth - 1);
-						const detailsPos = anchor.before(depth - 1);
+					const atBodyStart = depth >= 1 && anchor.node(depth).type.name === 'detailsContent' && anchor.index(depth) === 0;
+					const inSummary = anchor.parent.type.name === 'detailsSummary';
+					if (empty && anchor.parentOffset === 0 && (atBodyStart || inSummary)) {
+						const detailsDepth = inSummary ? depth : depth - 1;
+						const details = anchor.node(detailsDepth);
+						const detailsPos = anchor.before(detailsDepth);
 						const summary = details.firstChild;
-						if (summary?.type.name === 'detailsSummary') {
+						const content = details.lastChild;
+						if (summary?.type.name === 'detailsSummary' && content?.type.name === 'detailsContent') {
 							const bodyEmpty = content.childCount === 1 && content.firstChild!.isTextblock && content.firstChild!.content.size === 0;
 							if (summary.content.size === 0 && bodyEmpty) {
 								const tr = state.tr.replaceWith(detailsPos, detailsPos + details.nodeSize, state.schema.nodes.paragraph.create());
 								view.dispatch(tr.setSelection(TextSelection.create(tr.doc, detailsPos + 1)).scrollIntoView());
-							} else {
-								view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, detailsPos + summary.nodeSize)).scrollIntoView());
+								return true;
 							}
-							return true;
+							if (atBodyStart) {
+								view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, detailsPos + summary.nodeSize)).scrollIntoView());
+								return true;
+							}
 						}
 					}
 					return parent.Backspace?.(props) ?? false;
