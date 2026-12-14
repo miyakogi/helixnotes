@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t as ui, label as uiLabel, locale, tr as uiText } from '$lib/i18n';
-	import { message as showMessage } from '@tauri-apps/plugin-dialog';
+	import { message as showMessage, confirm } from '@tauri-apps/plugin-dialog';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import {
@@ -765,6 +765,21 @@
 		}
 	}
 
+	// The row buttons sit right next to Restore, so a permanent delete from a row asks first.
+	async function confirmPermanentDelete(name: string): Promise<boolean> {
+		const confirmed = await confirm($ui('ui.delete', { value0: name }), {
+			title: $ui('ui.delete_permanently'),
+			kind: 'warning',
+			okLabel: $ui('ui.delete_action'),
+			cancelLabel: $ui('ui.cancel')
+		});
+		return confirmed && ownerIsCurrent();
+	}
+
+	async function handleRowPermanentDelete(note: NoteEntry) {
+		if (await confirmPermanentDelete(note.meta.title)) await handlePermanentDelete(note);
+	}
+
 	async function handleRestoreNotebook(nb: TrashNotebookEntry) {
 		trashBusy = nb.path;
 		try {
@@ -780,6 +795,7 @@
 	}
 
 	async function handleDeleteNotebook(nb: TrashNotebookEntry) {
+		if (!(await confirmPermanentDelete(nb.name))) return;
 		trashBusy = nb.path;
 		try {
 			await permanentDelete(ownerVault!, nb.path);
@@ -1614,7 +1630,7 @@
 						<span class="trash-row-btn" role="button" tabindex="0" onclick={(e) => { e.stopPropagation(); handleRestore(note); }} title={$ui("ui.restore")} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); handleRestore(note); } }}>
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
 						</span>
-						<span class="trash-row-btn danger" role="button" tabindex="0" onclick={(e) => { e.stopPropagation(); handlePermanentDelete(note); }} title={$ui("ui.delete_permanently")} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); handlePermanentDelete(note); } }}>
+						<span class="trash-row-btn danger" role="button" tabindex="0" onclick={(e) => { e.stopPropagation(); handleRowPermanentDelete(note); }} title={$ui("ui.delete_permanently")} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); handleRowPermanentDelete(note); } }}>
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
 						</span>
 					</span>
