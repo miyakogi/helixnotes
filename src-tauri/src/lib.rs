@@ -80,7 +80,18 @@ pub fn run() {
             {
                 queue_macos_traffic_light_fix(&webview.window());
             }
-            #[cfg(not(target_os = "macos"))]
+            // Every window, including note windows opened later, gets the saved setting.
+            #[cfg(target_os = "linux")]
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+                && webview
+                    .state::<AppState>()
+                    .config
+                    .lock()
+                    .is_ok_and(|config| config.spellcheck)
+            {
+                commands::apply_native_spellcheck(webview, true);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             let _ = (webview, payload);
         })
         .setup(move |app| {
@@ -250,6 +261,7 @@ pub fn run() {
             commands::set_general_settings,
             commands::set_new_note_editor_mode,
             commands::set_typewriter_scrolling,
+            commands::set_spellcheck,
             commands::get_quick_access,
             commands::add_quick_access,
             commands::remove_quick_access,
@@ -297,6 +309,7 @@ pub fn run() {
                         .header("Content-Type", image.content_type)
                         .header("Access-Control-Allow-Origin", "*")
                         .header("X-Content-Type-Options", "nosniff")
+                        .header("Content-Security-Policy", image_proxy::DOCUMENT_POLICY)
                         .body(image.body),
                     Err(error) => {
                         log::warn!("Blocked external image request: {}", error.message());

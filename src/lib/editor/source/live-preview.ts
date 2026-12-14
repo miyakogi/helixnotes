@@ -209,7 +209,13 @@ class PreviewImage extends WidgetType {
 		image.alt = this.alt; image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
 		image.crossOrigin = 'anonymous';
 		const fallback = document.createElement('span'); fallback.className = 'lp-image-fallback'; fallback.textContent = this.alt || this.label;
-		image.onload = () => { fallback.hidden = true; if (button.isConnected) view.requestMeasure(); };
+		image.onload = () => {
+			fallback.hidden = true;
+			// An SVG with no size of its own (only a viewBox) has no width for this shrink-to-fit
+			// button to take, and would load but show as nothing.
+			if (image.naturalWidth && !image.offsetWidth && image.isConnected) image.style.width = `${image.naturalWidth}px`;
+			if (button.isConnected) view.requestMeasure();
+		};
 		image.onerror = () => { image.hidden = true; fallback.hidden = false; if (button.isConnected) view.requestMeasure(); };
 		button.onmousedown = event => event.preventDefault();
 		button.onclick = () => { view.dispatch({ selection: EditorSelection.single(Number(button.dataset.sourceFrom), Number(button.dataset.sourceTo)), scrollIntoView: true }); view.focus(); };

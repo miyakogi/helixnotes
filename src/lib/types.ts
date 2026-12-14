@@ -143,6 +143,7 @@ export interface AppConfig {
   hide_title_in_body: boolean;
   show_line_numbers: boolean;
   typewriter_scrolling: boolean;
+  spellcheck: boolean;
   show_link_arrows: boolean;
   show_all_notes: boolean;
   show_quick_access: boolean;

@@ -676,6 +676,7 @@
 		taskNoteOpened = true;
 		editor?.loadNote(path, content, task);
 		if (isMobile) $mobileView = 'editor';
+		else editor?.focusBody();
 	}
 
 	async function selectNoteFromSwitcher(path: string, token = beginNavigation(), canSelect?: () => boolean): Promise<boolean> {
@@ -719,7 +720,10 @@
 		await tick();
 		if (!navigationIsCurrent(token) || !canSelect()) return false;
 		await editor?.revealSearchTarget(result.match_target, () => navigationIsCurrent(token) && canSelect());
-		return navigationIsCurrent(token) && canSelect();
+		if (!navigationIsCurrent(token) || !canSelect()) return false;
+		// Again, now that the search panel is about to close and give up the keyboard.
+		editor?.focusBody();
+		return true;
 	}
 
 	$effect(() => {

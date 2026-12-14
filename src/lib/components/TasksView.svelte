@@ -10,6 +10,7 @@
 	import { isCurrentVaultEvent } from '$lib/utils/note-list-updates';
 	import { formatLocalDate } from '$lib/utils/time';
 	import { matchesTaskDueFilter, type TaskDueFilter } from '$lib/utils/task-filter';
+	import { taskTextParts } from '$lib/utils/task-text';
 
 	let { onOpenTask = (_t: TaskItem) => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {} }: {
 		onOpenTask?: (t: TaskItem) => void;
@@ -324,7 +325,7 @@
 							</div>
 						{/if}
 					</span>
-					<span class="task-label">{t.text}</span>
+					<span class="task-label">{#each taskTextParts(t.text) as part}{#if part.link}<span class="task-wiki-link">{part.text}</span>{:else}{part.text}{/if}{/each}</span>
 					<span class="task-due-wrap">
 						<button
 							class="task-due {dueClass(t.due, t.completed)}"
@@ -561,6 +562,9 @@
 	}
 	.task-label {
 		word-break: break-word;
+	}
+	.task-row:not(.done) .task-wiki-link {
+		color: var(--accent);
 	}
 	.task-prio-wrap {
 		position: relative;

@@ -70,6 +70,10 @@ windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "W
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Already part of Tauri's Linux webview; named here only to reach its spell checking switch.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "2"
+
 [target.'cfg(target_os = "ios")'.dependencies]
 tauri-plugin-ios-vault-access = { path = "plugins/ios-vault-access" }
 

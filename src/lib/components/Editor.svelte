@@ -186,6 +186,7 @@
 		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
 	});
 	const trashPreview = $derived(isTrashedNote($activeNotePath, $appConfig?.active_vault));
+	const spellcheck = $derived($appConfig?.spellcheck ?? false);
 	const typewriterScrolling = $derived($appConfig?.typewriter_scrolling ?? false);
 	let typewriterFrame = 0;
 	// CM retains an immutable document; edits never bind a full source string to Svelte.
@@ -203,6 +204,11 @@
 			scheduleOutlineActive();
 		}
 	}, { paste: handleFilePaste, drop: handleFileDrop, scroll: scheduleOutlineActive });
+	$effect(() => {
+		source.setSpellcheck(spellcheck);
+		// The rich editor reads its attributes again on a state update; no transaction is needed.
+		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
+	});
 	const sourceAssetContext = $derived(`${$activeNotePath ?? ''}|${currentNoteAssetRoot() ?? ''}`);
 	let loadedPath = '';
 	type NoteScrollPosition = { rich: number; source: number };
@@ -4014,6 +4020,25 @@
 		});
 	}
 
+	/**
+	 * Put the keyboard in the note that was just opened, so typing can start at once.
+	 * Desktop only (on a phone it would raise the soft keyboard), and never away from a field the
+	 * user is in. A read-only rich note is left alone: it has no caret to place.
+	 */
+	export function focusBody() {
+		if (isMobile) return;
+		const path = loadedPath;
+		// Wait a frame: the search panel or switcher that opened the note still holds focus until it closes.
+		requestAnimationFrame(() => {
+			if (editorDisposed || path !== loadedPath) return;
+			const active = document.activeElement;
+			if (active instanceof HTMLElement && !active.closest('.editor-body')
+				&& (active.matches('input, textarea, select') || active.isContentEditable)) return;
+			if ($sourceMode) source.focus();
+			else if (editor?.isEditable) editor.commands.focus(undefined, { scrollIntoView: false });
+		});
+	}
+
 	async function editorNavigateHistory(direction: -1 | 1) {
 		const isCurrent = beginEditorNoteNavigation();
 		const vault = $appConfig?.active_vault;
@@ -5782,7 +5807,7 @@
 			],
 			content: html,
 			editorProps: {
-				attributes: { class: 'editor-content', spellcheck: 'false' },
+				attributes: () => ({ class: 'editor-content', spellcheck: spellcheck ? 'true' : 'false' }),
 				handleDOMEvents: {
 					// Prevent focus-caused scroll jumps when clicking details toggle buttons.
 					// Pre-focusing with preventScroll means TipTap's focus() call sees
