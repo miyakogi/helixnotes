@@ -474,9 +474,12 @@
 			// Title: the subject sent along (browsers send the page title), else the first line or the link.
 			const firstLine = (shared?.subject?.trim() || text).split(/\r?\n/).find((line) => line.trim()) ?? '';
 			const title = firstLine.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/^[#.\s]+/, '').slice(0, 80).trim() || 'Untitled';
+			// A title taken whole from the first line is not repeated in the body.
+			const rest = text.slice(text.indexOf(firstLine) + firstLine.length).trim();
+			const body = !shared?.subject?.trim() && rest && title === firstLine.trim() ? rest : text;
 			const entry = await createNote(ownerVault!, null, title);
 			const created = await readNote(ownerVault!, entry.path);
-			await saveNote(ownerVault!, entry.path, created.meta, `${text}\n`, created.raw);
+			await saveNote(ownerVault!, entry.path, created.meta, `${body}\n`, created.raw);
 			bridge.clearSharedText?.(pending);
 			if (!ownerIsCurrent()) return;
 			scheduleFileRefresh(true);
