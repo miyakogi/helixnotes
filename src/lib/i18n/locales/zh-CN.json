@@ -894,6 +894,7 @@
   "ui.customize": "自定义…",
   "ui.close_trash_actions": "关闭回收站操作",
   "ui.empty_trash": "清空回收站",
+  "ui.empty_trash_confirm": "回收站中的所有内容都将被永久删除，此操作无法撤销。",
   "ui.delete": "删除“{value0}”？",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "此笔记本中的 {value0, plural, other {# 条笔记}}将被永久删除。",
   "ui.customize_203d6f": "自定义 {value0}",

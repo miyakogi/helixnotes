@@ -874,6 +874,7 @@
   "ui.customize": "Personalizza...",
   "ui.close_trash_actions": "Chiudi azioni cestino",
   "ui.empty_trash": "Svuota cestino",
+  "ui.empty_trash_confirm": "Tutto il contenuto del cestino verrà eliminato definitivamente. L''operazione non può essere annullata.",
   "ui.delete": "Eliminare «{value0}»?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "Questo taccuino contiene {value0, plural, one {# nota che verrà eliminata definitivamente} other {# note che verranno eliminate definitivamente}}.",
   "ui.customize_203d6f": "Personalizza {value0}",

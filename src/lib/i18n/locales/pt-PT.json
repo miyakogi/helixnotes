@@ -874,6 +874,7 @@
   "ui.customize": "Personalizar...",
   "ui.close_trash_actions": "Fechar ações do lixo",
   "ui.empty_trash": "Esvaziar lixo",
+  "ui.empty_trash_confirm": "Tudo o que está no lixo será eliminado permanentemente. Esta ação não pode ser anulada.",
   "ui.delete": "Eliminar «{value0}»?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "Este caderno contém {value0, plural, one {# nota que será eliminada permanentemente} other {# notas que serão eliminadas permanentemente}}.",
   "ui.customize_203d6f": "Personalizar {value0}",

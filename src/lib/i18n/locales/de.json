@@ -874,6 +874,7 @@
   "ui.customize": "Anpassen...",
   "ui.close_trash_actions": "Papierkorbaktionen schließen",
   "ui.empty_trash": "Papierkorb leeren",
+  "ui.empty_trash_confirm": "Alles im Papierkorb wird endgültig gelöscht. Das kann nicht rückgängig gemacht werden.",
   "ui.delete": "„{value0}“ löschen?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "Dieses Notizbuch enthält {value0, plural, one {# Notiz, die endgültig gelöscht wird} other {# Notizen, die endgültig gelöscht werden}}.",
   "ui.customize_203d6f": "{value0} anpassen",

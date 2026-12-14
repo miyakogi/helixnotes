@@ -874,6 +874,7 @@
   "ui.customize": "Personnaliser...",
   "ui.close_trash_actions": "Fermer les actions de la corbeille",
   "ui.empty_trash": "Vider la corbeille",
+  "ui.empty_trash_confirm": "Tout le contenu de la corbeille sera supprimé définitivement. Cette action est irréversible.",
   "ui.delete": "Supprimer « {value0} » ?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "Ce carnet contient {value0, plural, one {# note qui sera supprimée définitivement} other {# notes qui seront supprimées définitivement}}.",
   "ui.customize_203d6f": "Personnaliser {value0}",

@@ -894,6 +894,7 @@
   "ui.customize": "カスタマイズ...",
   "ui.close_trash_actions": "ゴミ箱の操作を閉じる",
   "ui.empty_trash": "ゴミ箱を空にする",
+  "ui.empty_trash_confirm": "ゴミ箱の中身はすべて完全に削除されます。この操作は元に戻せません。",
   "ui.delete": "「{value0}」を削除しますか？",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "このノートブックには、完全に削除される{value0, plural, other {ノートが # 件}}含まれています。",
   "ui.customize_203d6f": "{value0} をカスタマイズ",

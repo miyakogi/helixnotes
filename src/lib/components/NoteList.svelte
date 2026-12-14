@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t as ui, label as uiLabel, locale, tr as uiText } from '$lib/i18n';
-	import { message as showMessage, confirm } from '@tauri-apps/plugin-dialog';
+	import { message as showMessage } from '@tauri-apps/plugin-dialog';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import {
@@ -52,6 +52,7 @@
 	import TasksView from './TasksView.svelte';
 	import TagSuggestInput from './TagSuggestInput.svelte';
 	import TagLabel from './TagLabel.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { isMobile, isAndroid } from '$lib/platform';
 
 	let { onNoteSelected = (_path: string, _content: string, _task?: TaskItem) => {}, onNoteMoved = () => {}, onBeforeNoteSwitch = async () => true, onBeforeNoteDuplicate = async () => true, onBeforePathMutation = async () => null, onPathsMoved = async (_old: string, _next: string) => {}, onUpdateActiveNote, onTagsChanged, onRefreshTags, onNoteCreated = () => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {} }: {
@@ -766,14 +767,19 @@
 	}
 
 	// The row buttons sit right next to Restore, so a permanent delete from a row asks first.
+	// Themed in-app dialog: the native one ignores the app theme.
+	let pendingDelete = $state<{ name: string; resolve: (confirmed: boolean) => void } | null>(null);
+
 	async function confirmPermanentDelete(name: string): Promise<boolean> {
-		const confirmed = await confirm($ui('ui.delete', { value0: name }), {
-			title: $ui('ui.delete_permanently'),
-			kind: 'warning',
-			okLabel: $ui('ui.delete_action'),
-			cancelLabel: $ui('ui.cancel')
-		});
+		pendingDelete?.resolve(false);
+		const confirmed = await new Promise<boolean>(resolve => { pendingDelete = { name, resolve }; });
 		return confirmed && ownerIsCurrent();
+	}
+
+	function settlePendingDelete(confirmed: boolean) {
+		const pending = pendingDelete;
+		pendingDelete = null;
+		pending?.resolve(confirmed);
 	}
 
 	async function handleRowPermanentDelete(note: NoteEntry) {
@@ -1897,6 +1903,18 @@
 			</button>
 		{/if}
 	</div>
+{/if}
+
+{#if pendingDelete}
+	<ConfirmDialog
+		title={$ui('ui.delete_permanently')}
+		message={$ui('ui.delete', { value0: pendingDelete.name })}
+		confirmLabel={$ui('ui.delete_action')}
+		cancelLabel={$ui('ui.cancel')}
+		mobile={isMobile}
+		onconfirm={() => settlePendingDelete(true)}
+		oncancel={() => settlePendingDelete(false)}
+	/>
 {/if}
 
 {#if sortMenu}

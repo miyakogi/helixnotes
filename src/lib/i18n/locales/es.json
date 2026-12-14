@@ -874,6 +874,7 @@
   "ui.customize": "Personalizar...",
   "ui.close_trash_actions": "Cerrar acciones de papelera",
   "ui.empty_trash": "Vaciar papelera",
+  "ui.empty_trash_confirm": "Todo lo que hay en la papelera se eliminará de forma permanente. No se puede deshacer.",
   "ui.delete": "¿Eliminar «{value0}»?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "Este cuaderno contiene {value0, plural, one {# nota que se eliminará permanentemente} other {# notas que se eliminarán permanentemente}}.",
   "ui.customize_203d6f": "Personalizar {value0}",

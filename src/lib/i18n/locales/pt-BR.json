@@ -874,6 +874,7 @@
   "ui.customize": "Personalizar...",
   "ui.close_trash_actions": "Fechar ações da lixeira",
   "ui.empty_trash": "Esvaziar lixeira",
+  "ui.empty_trash_confirm": "Tudo o que está na lixeira será excluído permanentemente. Essa ação não pode ser desfeita.",
   "ui.delete": "Excluir “{value0}”?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "Este caderno contém {value0, plural, =0 {# notas que serão excluídas permanentemente} one {# nota que será excluída permanentemente} other {# notas que serão excluídas permanentemente}}.",
   "ui.customize_203d6f": "Personalizar {value0}",

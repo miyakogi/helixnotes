@@ -894,6 +894,7 @@
   "ui.customize": "Customize...",
   "ui.close_trash_actions": "Close trash actions",
   "ui.empty_trash": "Empty Trash",
+  "ui.empty_trash_confirm": "Everything in Trash will be permanently deleted. This cannot be undone.",
   "ui.delete": "Delete \"{value0}\"?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "This notebook contains {value0, plural, one {# note that will be} other {# notes that will be}} permanently deleted.",
   "ui.customize_203d6f": "Customize {value0}",

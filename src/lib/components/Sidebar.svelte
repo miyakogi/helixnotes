@@ -37,6 +37,7 @@
 	import NotebookGlyph from './NotebookGlyph.svelte';
 	import TagLabel from './TagLabel.svelte';
 	import TagStylePicker from './TagStylePicker.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
 	import {
 		NOTEBOOK_ICON_OPTIONS,
 		COMMON_NOTEBOOK_ICON_COUNT,
@@ -421,10 +422,6 @@
 		}
 	}
 
-	function dismissDeleteConfirm(event: MouseEvent) {
-		if (event.target === event.currentTarget) deleteConfirm = null;
-	}
-
 	async function confirmDelete(nb: NotebookEntry) {
 		deleteConfirm = null;
 		try {
@@ -785,8 +782,15 @@
 		trashContextMenu = { x, y };
 	}
 
-	async function handleEmptyTrash() {
+	let emptyTrashConfirm = $state(false);
+
+	function requestEmptyTrash() {
 		trashContextMenu = null;
+		emptyTrashConfirm = true;
+	}
+
+	async function handleEmptyTrash() {
+		emptyTrashConfirm = false;
 		const previous = $activeNote;
 		const path = $activeNotePath;
 		try {
@@ -1174,7 +1178,7 @@
 	{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="context-menu" class:mobile={isMobile} style="left: {trashContextMenu.x}px; top: {trashContextMenu.y}px" onmousedown={(e) => e.stopPropagation()}>
-		<button class="danger" onclick={handleEmptyTrash}>
+		<button class="danger" onclick={requestEmptyTrash}>
 			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 				<polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" />
 			</svg>
@@ -1183,18 +1187,28 @@
 	</div>
 {/if}
 
+{#if emptyTrashConfirm}
+	<ConfirmDialog
+		title={$ui("ui.empty_trash")}
+		message={$ui("ui.empty_trash_confirm")}
+		confirmLabel={$ui("ui.empty_trash")}
+		cancelLabel={$ui("ui.cancel")}
+		mobile={isMobile}
+		onconfirm={handleEmptyTrash}
+		oncancel={() => emptyTrashConfirm = false}
+	/>
+{/if}
+
 {#if deleteConfirm}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="delete-confirm-overlay" onclick={dismissDeleteConfirm} onkeydown={(e) => { if (e.key === 'Escape') deleteConfirm = null; }}>
-		<div class="delete-confirm" class:mobile={isMobile} role="alertdialog" aria-modal="true" aria-labelledby="delete-confirm-title" tabindex="-1">
-			<h4 id="delete-confirm-title">{$ui("ui.delete", { value0: deleteConfirm.name })}</h4>
-			<p>{$ui("ui.this_notebook_contains_note_that_will_be_permanently_deleted", { value0: countNotesRecursive(deleteConfirm), value1: countNotesRecursive(deleteConfirm) === 1 ? '' : 's' })}</p>
-			<div class="delete-confirm-actions">
-				<button class="delete-confirm-cancel" onclick={() => deleteConfirm = null}>{$ui("ui.cancel")}</button>
-				<button class="delete-confirm-btn" onclick={() => confirmDelete(deleteConfirm!)}>{$ui('ui.delete_action')}</button>
-			</div>
-		</div>
-	</div>
+	<ConfirmDialog
+		title={$ui("ui.delete", { value0: deleteConfirm.name })}
+		message={$ui("ui.this_notebook_contains_note_that_will_be_permanently_deleted", { value0: countNotesRecursive(deleteConfirm), value1: countNotesRecursive(deleteConfirm) === 1 ? '' : 's' })}
+		confirmLabel={$ui('ui.delete_action')}
+		cancelLabel={$ui("ui.cancel")}
+		mobile={isMobile}
+		onconfirm={() => confirmDelete(deleteConfirm!)}
+		oncancel={() => deleteConfirm = null}
+	/>
 {/if}
 
 {#snippet tagRow(tag: string, count: number)}
@@ -2127,72 +2141,14 @@
 		font-size: 14px;
 	}
 
-	.delete-confirm-overlay {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.4);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 1000;
-	}
 
-	.delete-confirm {
-		background: var(--bg-primary);
-		border: 1px solid var(--border-color);
-		border-radius: 10px;
-		padding: 20px 24px;
-		max-width: 340px;
-		box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
-	}
 
-	.delete-confirm h4 {
-		margin: 0 0 8px;
-		font-size: 14px;
-		color: var(--text-primary);
-	}
 
-	.delete-confirm p {
-		margin: 0 0 16px;
-		font-size: 12.5px;
-		color: var(--text-secondary);
-		line-height: 1.4;
-	}
 
-	.delete-confirm-actions {
-		display: flex;
-		gap: 8px;
-		justify-content: flex-end;
-	}
 
-	.delete-confirm-cancel {
-		padding: 6px 14px;
-		border: 1px solid var(--border-color);
-		border-radius: 6px;
-		background: var(--bg-secondary);
-		color: var(--text-primary);
-		font-size: 12px;
-		cursor: pointer;
-	}
 
-	.delete-confirm-cancel:hover {
-		background: var(--bg-hover);
-	}
 
-	.delete-confirm-btn {
-		padding: 6px 14px;
-		border: none;
-		border-radius: 6px;
-		background: var(--danger, #e53e3e);
-		color: white;
-		font-size: 12px;
-		font-weight: 600;
-		cursor: pointer;
-	}
 
-	.delete-confirm-btn:hover {
-		opacity: 0.9;
-	}
 
 	/* ═══ MOBILE (class-based for Android high-DPI) ═══ */
 	.sidebar.mobile {
@@ -2319,23 +2275,7 @@
 		border-radius: 8px;
 	}
 
-	.delete-confirm.mobile {
-		max-width: calc(100vw - 40px);
-		padding: 24px;
-	}
 
-	.delete-confirm.mobile h4 {
-		font-size: 16px;
-	}
 
-	.delete-confirm.mobile p {
-		font-size: 14px;
-	}
 
-	.delete-confirm.mobile .delete-confirm-cancel,
-	.delete-confirm.mobile .delete-confirm-btn {
-		padding: 10px 20px;
-		font-size: 14px;
-		min-height: 44px;
-	}
 </style>

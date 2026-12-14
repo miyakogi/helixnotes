@@ -874,6 +874,7 @@
   "ui.customize": "Aanpassen...",
   "ui.close_trash_actions": "Prullenbakacties sluiten",
   "ui.empty_trash": "Prullenbak legen",
+  "ui.empty_trash_confirm": "Alles in de prullenbak wordt definitief verwijderd. Dit kan niet ongedaan worden gemaakt.",
   "ui.delete": "\"{value0}\" verwijderen?",
   "ui.this_notebook_contains_note_that_will_be_permanently_deleted": "Dit notitieboek bevat {value0, plural, one {# notitie die definitief wordt verwijderd} other {# notities die definitief worden verwijderd}}.",
   "ui.customize_203d6f": "{value0} aanpassen",
