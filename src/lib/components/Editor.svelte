@@ -8345,7 +8345,9 @@
 		<div class="note-meta-bar">
 			<span class="note-folder" class:unfiled={!noteFolder}>
 				<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-				{#if noteFolder}
+				{#if trashPreview}
+					{$ui("ui.trash")}
+				{:else if noteFolder}
 					{#each noteFolder.split('/') as segment, i}
 						{#if i > 0}<span class="path-sep">›</span>{/if}{segment}
 					{/each}

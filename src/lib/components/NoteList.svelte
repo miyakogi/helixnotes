@@ -1033,6 +1033,39 @@
 		return { x, y };
 	}
 
+	// Mobile: the WebView is edge-to-edge, so keep the menu between the system bars and let it
+	// scroll when it is taller than that. Runs again when a submenu changes its size. (#301)
+	function fitMobileMenu(node: HTMLElement) {
+		if (!isMobile) return;
+		const margin = 8;
+		const place = () => {
+			if (!contextMenu) return;
+			const probe = document.createElement('div');
+			probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+			document.body.append(probe);
+			const insets = getComputedStyle(probe);
+			const top = parseFloat(insets.paddingTop) + margin;
+			const left = parseFloat(insets.paddingLeft) + margin;
+			const bottom = window.innerHeight - parseFloat(insets.paddingBottom) - margin;
+			const right = window.innerWidth - parseFloat(insets.paddingRight) - margin;
+			probe.remove();
+			node.style.maxHeight = `${bottom - top}px`;
+			const rect = node.getBoundingClientRect();
+			contextMenu.x = Math.max(left, Math.min(contextMenu.x, right - rect.width));
+			contextMenu.y = Math.max(top, Math.min(contextMenu.y, bottom - rect.height));
+		};
+		place();
+		const observer = new ResizeObserver(place);
+		observer.observe(node);
+		window.addEventListener('resize', place);
+		return {
+			destroy() {
+				observer.disconnect();
+				window.removeEventListener('resize', place);
+			},
+		};
+	}
+
 	function onContextMenu(e: MouseEvent, note: NoteEntry) {
 		e.preventDefault();
 		const { x, y } = clampMenu(e.clientX, e.clientY);
@@ -1051,11 +1084,15 @@
 
 	function getNotebookPath(note: NoteEntry): string {
 		if ($viewMode === 'notebook') return '';
+		// Trashed notes live in .helixnotes/trash, which is not a notebook.
+		if ($viewMode === 'trash') return $ui("ui.trash");
 		const parts = note.relative_path.replace(/\.md$/, '').split('/');
 		return parts.length > 1 ? parts.slice(0, -1).join('/') : '';
 	}
 
 	function handleNoteClick(e: MouseEvent, note: NoteEntry) {
+		// A tap that lands between or beside the trash row buttons must not open the note. (#168)
+		if ((e.target as Element | null)?.closest('.trash-row-actions')) return;
 		// Mobile: if long-press just fired, ignore the click
 		if (isMobile && longPressTriggered) {
 			longPressTriggered = false;
@@ -1475,6 +1512,7 @@
 					class:selected={selectedPaths.has(note.path)}
 					class:pinned={note.meta.pinned}
 					class:compact={compact}
+					class:in-trash={$viewMode === 'trash'}
 					class:qa-drag-above={$viewMode === 'quickaccess' && qaDragOver === noteIndex && qaDragFrom !== null && qaDragHalf === 'top'}
 					class:qa-drag-below={$viewMode === 'quickaccess' && qaDragOver === noteIndex && qaDragFrom !== null && qaDragHalf === 'bottom'}
 					class:note-drag-above={canCustomReorder && noteDragOver === noteIndex && noteDragFrom !== null && noteDragHalf === 'top'}
@@ -1640,7 +1678,7 @@
 </div>
 
 {#if contextMenu}
-	<div class="context-menu" class:mobile={isMobile} style="left: {contextMenu.x}px; top: {contextMenu.y}px" role="group" aria-label={$ui("ui.note_actions")}>
+	<div class="context-menu" class:mobile={isMobile} style="left: {contextMenu.x}px; top: {contextMenu.y}px" role="group" aria-label={$ui("ui.note_actions")} use:fitMobileMenu>
 		{#if selectedPaths.size > 1 && selectedPaths.has(contextMenu.note.path)}
 			<!-- Batch context menu -->
 			{#if $viewMode === 'trash'}
@@ -1784,13 +1822,13 @@
 					{$ui("ui.add_to_quick_access")}
 				</button>
 			{/if}
+			{#if !isMobile}
 			<button onclick={() => { const n = contextMenu!.note; contextMenu = null; openNoteWindow(ownerVault!, n.path, n.meta.title); }}>
 				<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
 				</svg>
 				{$ui("ui.open_in_new_window")}
 			</button>
-			{#if !isMobile}
 			<button onclick={async () => { const n = contextMenu!.note; contextMenu = null; try { await revealFile(n.path); } catch (e) { console.error('Failed to reveal in file manager:', e); } }}>
 				<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -2511,6 +2549,22 @@
 	.note-list.mobile .note-item.compact {
 		padding: 10px 16px;
 		min-height: 48px;
+	}
+
+	/* Keep the text clear of the trash row buttons, which are finger-sized on mobile. */
+	.note-list.mobile .note-item.in-trash {
+		padding-right: 108px;
+	}
+
+	.note-list.mobile .trash-row-actions {
+		gap: 10px;
+	}
+
+	.note-list.mobile .trash-row-btn {
+		min-width: 42px;
+		min-height: 42px;
+		justify-content: center;
+		border-radius: 8px;
 	}
 
 	.note-list.mobile .note-title {
