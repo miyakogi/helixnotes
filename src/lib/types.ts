@@ -124,6 +124,7 @@ export interface AppConfig {
   font_size: number | null;
   preferred_font_size?: number | null;
   scroll_to_change_font_size: boolean;
+  discrete_wheel_scrolling: boolean;
   toolbar_layout: ToolbarLayout | null;
   font_family: string | null;
   line_height: number | null;

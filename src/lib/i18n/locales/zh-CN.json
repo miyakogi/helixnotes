@@ -1231,5 +1231,7 @@
   "ui.backlinks_show_less": "Show less",
   "ui.backlinks_line": "Line {value0}",
   "ui.backlink_not_found": "Could not locate the linked text in the rendered note.",
-  "ui.backlinks_open_source": "Open source note"
+  "ui.backlinks_open_source": "Open source note",
+  "ui.discrete_wheel_scrolling": "Discrete wheel scrolling",
+  "ui.discrete_wheel_scrolling_desc": "Scroll in fixed steps instead of smooth pixel scrolling"
 }

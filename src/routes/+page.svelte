@@ -5,6 +5,7 @@
 	import { getAppConfig, openVault, restoreExternalVault, setFontSize } from '$lib/api';
 	import { darkThemes, isIOS, isMobile } from '$lib/platform';
 	import { getWheelFontSizeAction } from '$lib/utils/editor-zoom';
+	import { DiscreteWheelAccumulator, TouchpadWheelAccumulator, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/discrete-scroll';
 	import { applyUiScale, defaultUiScale } from '$lib/ui-scale';
 	import { listen } from '@tauri-apps/api/event';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -22,6 +23,8 @@
 	let removeEditorZoomShortcuts: (() => void) | null = null;
 	let removeFontSizeListener: (() => void) | null = null;
 	let removeScrollFontSizeListener: (() => void) | null = null;
+	let removeDiscreteWheel: (() => void) | null = null;
+	let removeDiscreteWheelListener: (() => void) | null = null;
 	let startupRevealTimer: ReturnType<typeof setTimeout> | null = null;
 	let startupWindowRevealed = false;
 	let removeMcp: (() => void) | null = null;
@@ -150,6 +153,71 @@
 		};
 	}
 
+	function installDiscreteWheelScrolling() {
+		const accumulator = new DiscreteWheelAccumulator();
+		const touchAccumulator = new TouchpadWheelAccumulator();
+		let touchTimer: ReturnType<typeof setTimeout> | null = null;
+		let touchTarget: HTMLElement | null = null;
+		const flushTouchpad = () => {
+			touchTimer = null;
+			const amount = touchAccumulator.take();
+			if (amount !== 0 && touchTarget?.isConnected) touchTarget.scrollTop += amount;
+		};
+		const handleWheel = (event: WheelEvent) => {
+			if (!$appConfig?.discrete_wheel_scrolling) return;
+			// Ctrl/Cmd+wheel is editor text zoom (pinch included); let that handler keep it.
+			if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+			const target = event.target instanceof Element ? event.target : null;
+			if (!target || target.closest('canvas')) return;
+
+			let scroller: HTMLElement | null = target as HTMLElement;
+			while (scroller && scroller !== document.body) {
+				const style = getComputedStyle(scroller);
+				if (
+					(style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+					scroller.scrollHeight > scroller.clientHeight + 1
+				) {
+					break;
+				}
+				scroller = scroller.parentElement;
+			}
+			if (!scroller || scroller === document.body) return;
+
+			event.preventDefault();
+			event.stopPropagation();
+
+			if (isTouchpadWheelDelta(event.deltaY, event.deltaMode)) {
+				if (touchTarget && touchTarget !== scroller && touchAccumulator.pending !== 0) {
+					const amount = touchAccumulator.take();
+					if (touchTarget.isConnected) touchTarget.scrollTop += amount;
+					if (touchTimer) {
+						clearTimeout(touchTimer);
+						touchTimer = null;
+					}
+				}
+				touchTarget = scroller;
+				touchAccumulator.add(event.deltaY);
+				if (!touchTimer) touchTimer = setTimeout(flushTouchpad, 50);
+				return;
+			}
+
+			if (touchTimer) {
+				clearTimeout(touchTimer);
+				flushTouchpad();
+			}
+			const applied = accumulator.feed(
+				normalizeWheelDeltaPx(event.deltaY, event.deltaMode, scroller.clientHeight),
+			);
+			if (applied !== 0) scroller.scrollTop += applied;
+		};
+
+		window.addEventListener('wheel', handleWheel, { passive: false, capture: true });
+		return () => {
+			if (touchTimer) clearTimeout(touchTimer);
+			window.removeEventListener('wheel', handleWheel, { capture: true });
+		};
+	}
+
 	onMount(async () => {
 		if (!isMobile) {
 			startupRevealTimer = setTimeout(() => void revealStartupWindow(), STARTUP_REVEAL_FAILSAFE_MS);
@@ -189,6 +257,9 @@
 			});
 			removeScrollFontSizeListener = await listen<boolean>('scroll-to-change-font-size-changed', (event) => {
 				if ($appConfig) $appConfig.scroll_to_change_font_size = event.payload;
+			});
+			removeDiscreteWheelListener = await listen<boolean>('discrete-wheel-scrolling-changed', (event) => {
+				if ($appConfig) $appConfig.discrete_wheel_scrolling = event.payload;
 			});
 			$theme = config.theme || 'system';
 
@@ -276,6 +347,7 @@
 			if (uiScale !== 1) await applyUiScale(uiScale);
 			await revealStartupWindow();
 			removeEditorZoomShortcuts = installEditorZoomShortcuts();
+			removeDiscreteWheel = installDiscreteWheelScrolling();
 
 			// Auto-open last vault if available
 			if (config.active_vault) {
@@ -322,8 +394,10 @@
 		pageDisposed = true;
 		removeMcp?.();
 		removeEditorZoomShortcuts?.();
+		removeDiscreteWheel?.();
 		removeFontSizeListener?.();
 		removeScrollFontSizeListener?.();
+		removeDiscreteWheelListener?.();
 		if (fontSizeSaveTimer) clearTimeout(fontSizeSaveTimer);
 		if (startupRevealTimer) clearTimeout(startupRevealTimer);
 	});

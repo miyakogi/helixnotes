@@ -755,6 +755,22 @@ pub fn set_scroll_to_change_font_size(
 }
 
 #[tauri::command]
+pub fn set_discrete_wheel_scrolling(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut config = state.config.lock().map_err(|e| e.to_string())?;
+    config.discrete_wheel_scrolling = enabled;
+    save_app_config(&config)?;
+    drop(config);
+
+    use tauri::Emitter;
+    app.emit("discrete-wheel-scrolling-changed", enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn set_toolbar_layout(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1924,7 +1940,9 @@ fn scan_backlinks(
                 ranks.push(None);
                 continue;
             }
-            let next = display_counts.entry(occurrence.display.clone()).or_insert(0);
+            let next = display_counts
+                .entry(occurrence.display.clone())
+                .or_insert(0);
             ranks.push(Some(*next));
             *next += 1;
         }
@@ -2336,7 +2354,11 @@ mod backlink_scan_tests {
             "---\ntitle: Source\n---\n[[Target|same]] [[Target|same]]\n[[Other|same]]\n[[Target|same]]\n",
         );
 
-        let data = scan_backlinks(vault.to_str().unwrap(), vault.join("Target.md").to_str().unwrap()).unwrap();
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
         assert_eq!(data.notes.len(), 1);
         let mentions = &data.notes[0].mentions;
         assert_eq!(mentions.len(), 2);
@@ -2356,9 +2378,17 @@ mod backlink_scan_tests {
             "---\ntitle: Source\n---\nDouble ``[[Target]]`` span.\nUnmatched ` tick then [[Target]] visible.\n````\n```\n[[Target]]\n````\nVisible [[Target]] again.\n",
         );
 
-        let data = scan_backlinks(vault.to_str().unwrap(), vault.join("Target.md").to_str().unwrap()).unwrap();
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
         assert_eq!(data.notes.len(), 1);
-        let lines: Vec<usize> = data.notes[0].mentions.iter().map(|mention| mention.line).collect();
+        let lines: Vec<usize> = data.notes[0]
+            .mentions
+            .iter()
+            .map(|mention| mention.line)
+            .collect();
         assert_eq!(lines, [5, 10]);
     }
 

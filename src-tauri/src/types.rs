@@ -193,6 +193,8 @@ pub struct AppConfig {
     pub preferred_font_size: Option<u32>,
     #[serde(default = "default_true")]
     pub scroll_to_change_font_size: bool,
+    #[serde(default)]
+    pub discrete_wheel_scrolling: bool,
     #[serde(default, deserialize_with = "lenient_option")]
     pub toolbar_layout: Option<ToolbarLayout>,
     #[serde(default)]
@@ -381,6 +383,7 @@ impl Default for AppConfig {
             font_size: None,
             preferred_font_size: None,
             scroll_to_change_font_size: true,
+            discrete_wheel_scrolling: false,
             toolbar_layout: None,
             font_family: None,
             line_height: None,
@@ -751,6 +754,21 @@ mod startup_view_tests {
         let config: AppConfig = serde_json::from_value(value).unwrap();
 
         assert!(config.scroll_to_change_font_size);
+    }
+
+    #[test]
+    fn discrete_wheel_scrolling_defaults_to_off_for_new_and_existing_configs() {
+        let config = AppConfig::default();
+        assert!(!config.discrete_wheel_scrolling);
+
+        let mut value = serde_json::to_value(config).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("discrete_wheel_scrolling");
+        let config: AppConfig = serde_json::from_value(value).unwrap();
+
+        assert!(!config.discrete_wheel_scrolling);
     }
 
     #[test]

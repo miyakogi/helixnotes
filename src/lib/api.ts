@@ -98,6 +98,10 @@ export async function setScrollToChangeFontSize(enabled: boolean): Promise<void>
   return invoke("set_scroll_to_change_font_size", { enabled });
 }
 
+export async function setDiscreteWheelScrolling(enabled: boolean): Promise<void> {
+  return invoke("set_discrete_wheel_scrolling", { enabled });
+}
+
 export async function setToolbarLayout(layout: ToolbarLayout | null): Promise<void> {
   return invoke("set_toolbar_layout", { layout });
 }

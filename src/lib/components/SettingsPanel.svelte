@@ -10,7 +10,7 @@
 	import { setNewNoteEditorMode, setTypewriterScrolling } from '$lib/api';
 	import AiModelPicker from './AiModelPicker.svelte';
 	import { showSettings, syncState, theme, resolvedTheme, appConfig, platformIsMobile, activeVaultConfig, updateAvailable as globalUpdateAvailable, updateObj as globalUpdateObj, installType, settingsTab, vaultReady, androidApkUrl, checkForUpdateMobile, notebookSortMode, isManagedInstall, customThemes } from '$lib/stores/app';
-	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
+	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setDiscreteWheelScrolling, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
 	import { darkThemes, isMobile, isAndroid } from '$lib/platform';
 	import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 	import { listen } from '@tauri-apps/api/event';
@@ -715,6 +715,7 @@
 	let customAccentColor = $state(($appConfig?.accent_color?.startsWith('#') ? $appConfig.accent_color : null) ?? '#5b6abf');
 	let activeFontSize = $state($appConfig?.font_size ?? 14);
 	let scrollToChangeFontSize = $state($appConfig?.scroll_to_change_font_size ?? true);
+	let discreteWheelScrolling = $state($appConfig?.discrete_wheel_scrolling ?? false);
 	let activeFontFamily = $state($appConfig?.font_family ?? 'system');
 	let activeLineHeight = $state($appConfig?.line_height ?? 1.6);
 	let activeUiScale = $state($appConfig?.ui_scale ?? defaultUiScale);
@@ -1144,6 +1145,13 @@
 			.catch((e) => console.error('Failed to save scroll font size setting:', e));
 	}
 
+	function toggleDiscreteWheelScrolling() {
+		discreteWheelScrolling = !discreteWheelScrolling;
+		if ($appConfig) $appConfig.discrete_wheel_scrolling = discreteWheelScrolling;
+		setDiscreteWheelScrolling(discreteWheelScrolling)
+			.catch((e) => console.error('Failed to save discrete wheel scrolling setting:', e));
+	}
+
 	function applyFontSize(size: number) {
 		document.documentElement.style.setProperty('--editor-font-size', `${size}px`);
 	}
@@ -1238,6 +1246,7 @@
 			}
 		}
 		scrollToChangeFontSize = $appConfig?.scroll_to_change_font_size ?? true;
+		discreteWheelScrolling = $appConfig?.discrete_wheel_scrolling ?? false;
 		const savedSize = $appConfig?.font_size;
 		if (savedSize) {
 			activeFontSize = savedSize;
@@ -2104,6 +2113,15 @@
 											<span class="setting-desc">{$ui("ui.allow_cmd_ctrl_scroll_to_resize_editor_text")}</span>
 										</span>
 										<button class="toggle-switch" class:on={scrollToChangeFontSize} role="switch" aria-checked={scrollToChangeFontSize} aria-label={$ui("ui.scroll_to_change_font_size")} onclick={toggleScrollToChangeFontSize}>
+											<span class="toggle-knob"></span>
+										</button>
+									</label>
+									<label class="setting-toggle">
+										<span class="setting-label">
+											<span class="setting-name">{$ui("ui.discrete_wheel_scrolling")}</span>
+											<span class="setting-desc">{$ui("ui.discrete_wheel_scrolling_desc")}</span>
+										</span>
+										<button class="toggle-switch" class:on={discreteWheelScrolling} role="switch" aria-checked={discreteWheelScrolling} aria-label={$ui("ui.discrete_wheel_scrolling")} onclick={toggleDiscreteWheelScrolling}>
 											<span class="toggle-knob"></span>
 										</button>
 									</label>

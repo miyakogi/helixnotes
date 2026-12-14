@@ -675,6 +675,8 @@
   "ui.font_size": "Font Size",
   "ui.scroll_to_change_font_size": "Scroll to change font size",
   "ui.allow_cmd_ctrl_scroll_to_resize_editor_text": "Allow Cmd/Ctrl + scroll to resize editor text",
+  "ui.discrete_wheel_scrolling": "Discrete wheel scrolling",
+  "ui.discrete_wheel_scrolling_desc": "Scroll in fixed steps instead of smooth pixel scrolling",
   "ui.interface_scale": "Interface Scale",
   "ui.zooms_the_whole_app_every_panel_menu_and_the_editor_use_default_to_reset": "Zooms the whole app: every panel, menu, and the editor. Use Default ({value0}%) to reset.",
   "ui.note_width": "Note Width",
