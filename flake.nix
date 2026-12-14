@@ -34,7 +34,7 @@
             src = ./.;
             fetcherVersion = 4;
             # Changes whenever pnpm-lock.yaml does: run packaging/nix/update-pnpm-hash.sh.
-            hash = "sha256-sEynpuppgE3H9ChXsFfyZJxg3qBvCvUrNE0lqGv4V+o=";
+            hash = "sha256-8LHJOJjEzwfid9uiledmc2ovZcvlfYMjWannAzQOOSw=";
           };
 
           nativeBuildInputs = with pkgs; [
