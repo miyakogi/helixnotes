@@ -88,7 +88,7 @@
 		tabletNavHidden = hidden;
 		localStorage.setItem('helix-tablet-nav-hidden', hidden ? '1' : '0');
 	}
-	import { openVault, restoreExternalVault, loadVaultState, saveVaultState, readNote, deleteNote, createDailyNote, createBackup, getPendingOpenFile, ackPendingOpenFile, addQuickAccess, removeQuickAccess, getQuickAccess, setTheme, syncNow, setTaskDone, setTaskPriority, setTaskDue } from '$lib/api';
+	import { openVault, restoreExternalVault, loadVaultState, saveVaultState, readNote, saveNote, createNote, deleteNote, createDailyNote, createBackup, getPendingOpenFile, ackPendingOpenFile, addQuickAccess, removeQuickAccess, getQuickAccess, setTheme, syncNow, setTaskDone, setTaskPriority, setTaskDue } from '$lib/api';
 	import { darkThemes, isAndroid, isMobile as isMobileTarget, showCloseButton, showMinMaxButtons } from '$lib/platform';
 	import { openNoteWindow } from '$lib/utils/window';
 	import { normalizeStartupView, resolveStartupTarget } from '$lib/utils/startup-view';
@@ -453,6 +453,40 @@
 		} catch (error) {
 			console.error('Failed to open file:', error);
 			return false;
+		}
+	}
+
+	// Android share sheet: text shared to the app becomes a new note in the vault root. (#37)
+	let sharedTextBusy = false;
+	async function importSharedText() {
+		if (!isAndroid || sharedTextBusy || !stateReady || vaultSwitchBusy || !ownerIsCurrent()) return;
+		const bridge = (window as any).Android;
+		let pending = '';
+		let shared: { subject?: string; text?: string } | null = null;
+		try {
+			pending = bridge?.getSharedText?.() || '';
+			shared = JSON.parse(pending || 'null');
+		} catch { /* bridge not ready */ }
+		const text = shared?.text?.trim();
+		if (!text) return;
+		sharedTextBusy = true;
+		try {
+			// Title: the subject sent along (browsers send the page title), else the first line or the link.
+			const firstLine = (shared?.subject?.trim() || text).split(/\r?\n/).find((line) => line.trim()) ?? '';
+			const title = firstLine.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/^[#.\s]+/, '').slice(0, 80).trim() || 'Untitled';
+			const entry = await createNote(ownerVault!, null, title);
+			const created = await readNote(ownerVault!, entry.path);
+			await saveNote(ownerVault!, entry.path, created.meta, `${text}\n`, created.raw);
+			bridge.clearSharedText?.(pending);
+			if (!ownerIsCurrent()) return;
+			scheduleFileRefresh(true);
+			await selectNoteFromSwitcher(entry.path);
+			// Pick up a share that arrived while this one was being saved.
+			queueMicrotask(importSharedText);
+		} catch (error) {
+			console.error('Failed to save shared text:', error);
+		} finally {
+			sharedTextBusy = false;
 		}
 	}
 
@@ -1248,6 +1282,10 @@
 		// Startup state is ready; open any queued OS request before optional sync.
 		stateReady = true;
 		drainPendingOpenFiles();
+		if (isAndroid) {
+			window.addEventListener('android-share', importSharedText);
+			void importSharedText();
+		}
 
 		// Scheduled backup: check on startup and every 5 minutes
 		checkScheduledBackup();
@@ -1313,6 +1351,7 @@
 		unlistenClose?.();
 		if (fileRefreshTimer) clearTimeout(fileRefreshTimer);
 		unlistenOpenFile?.();
+		window.removeEventListener('android-share', importSharedText);
 		removeMobileFlushListeners?.();
 		if (backupInterval) clearInterval(backupInterval);
 		if (syncInterval) clearInterval(syncInterval);

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.webkit.JavascriptInterface
@@ -14,12 +15,45 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
+import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
+  // Text received from the Android share sheet, kept until the frontend has saved it. (#37)
+  @Volatile private var sharedText: String? = null
 
   companion object {
     private const val STORAGE_PERMISSION_REQUEST_CODE = 1001
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    if (savedInstanceState == null) captureSharedText(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    captureSharedText(intent)
+  }
+
+  // ACTION_SEND with text/plain: keep the text and tell the frontend, which turns it
+  // into a new note once a vault is open. (#37)
+  private fun captureSharedText(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("text/") != true) return
+    // Reopening the app from Recents replays the original intent; do not import it twice.
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+    if (text.isEmpty()) return
+    val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+    sharedText = JSONObject().put("subject", subject).put("text", text).toString()
+    webView?.evaluateJavascript("window.dispatchEvent(new Event('android-share'))", null)
+  }
+
+  fun getSharedText(): String = sharedText ?: ""
+
+  // Only drops the text that was saved, so a share that arrived meanwhile is kept.
+  fun clearSharedText(saved: String) {
+    if (sharedText == saved) sharedText = null
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -169,6 +203,16 @@ class StorageBridge(private val activity: MainActivity) {
   @JavascriptInterface
   fun getStorageRoot(): String {
     return activity.getStorageRoot()
+  }
+
+  @JavascriptInterface
+  fun getSharedText(): String {
+    return activity.getSharedText()
+  }
+
+  @JavascriptInterface
+  fun clearSharedText(saved: String) {
+    activity.clearSharedText(saved)
   }
 
   @JavascriptInterface
