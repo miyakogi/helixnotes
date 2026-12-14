@@ -153,15 +153,7 @@ pub fn prepare(vault: &str, note: &str, paths: &[String]) -> Result<Vec<AiImage>
         if !seen.insert(target.clone()) {
             continue;
         }
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW);
-        }
-        let file = options
-            .open(target)
+        let file = crate::vault::operations::open_without_following(&target)
             .map_err(|_| "Could not open AI image")?;
         if !file
             .metadata()

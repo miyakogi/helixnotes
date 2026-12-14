@@ -76,15 +76,7 @@ pub fn bounded_read(path: &Path, max: usize, private: bool) -> Result<Vec<u8>, S
     }
     #[cfg(not(unix))]
     let _ = private;
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut file = options
-        .open(path)
+    let mut file = crate::vault::operations::open_without_following(path)
         .map_err(|_| "File could not be opened.")?;
     let opened = file.metadata().map_err(|_| "File is unavailable.")?;
     if !opened.is_file() {
