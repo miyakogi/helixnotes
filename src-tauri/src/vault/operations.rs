@@ -2168,7 +2168,16 @@ pub fn get_trash_contents(vault_path: &str) -> Result<TrashContents, String> {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         if path.is_file() && path.extension().and_then(|x| x.to_str()) == Some("md") {
-            if let Ok(note) = read_note_entry(&path, vault_root) {
+            if let Ok(mut note) = read_note_entry(&path, vault_root) {
+                // Without a frontmatter title the title comes from the file name, which in the
+                // trash carries the timestamp and id prefix. Show the original name instead.
+                let trashed = path.file_name().unwrap_or_default().to_string_lossy();
+                let original = original_trash_name(&trashed);
+                if original != trashed
+                    && note.meta.title == frontmatter::parse_note("", &trashed).0.title
+                {
+                    note.meta.title = frontmatter::parse_note("", original).0.title;
+                }
                 notes.push(note);
             }
         } else if path.is_dir() {
@@ -4522,6 +4531,28 @@ mod tests {
             load_notebook_icons(vault_path).unwrap()["Book"],
             "builtin:star"
         );
+    }
+
+    #[test]
+    fn trashed_note_without_frontmatter_title_shows_its_original_name() {
+        let vault = tempfile::tempdir().unwrap();
+        let vault_path = vault.path().to_str().unwrap();
+        super::ensure_vault_structure(vault_path).unwrap();
+        let plain = vault.path().join("Cherry Pie.md");
+        fs::write(&plain, "Just text, no frontmatter.").unwrap();
+        let titled = vault.path().join("file-name.md");
+        fs::write(&titled, "---\ntitle: Kept Title\n---\nbody").unwrap();
+        super::delete_note(vault_path, plain.to_str().unwrap()).unwrap();
+        super::delete_note(vault_path, titled.to_str().unwrap()).unwrap();
+
+        let mut titles: Vec<String> = super::get_trash_contents(vault_path)
+            .unwrap()
+            .notes
+            .into_iter()
+            .map(|note| note.meta.title)
+            .collect();
+        titles.sort();
+        assert_eq!(titles, ["Cherry Pie", "Kept Title"]);
     }
 
     #[test]
