@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EditorSelection } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import { indentMore, indentLess, moveLineDown } from '@codemirror/commands';
 import { SourceController, sourceHardBreak, sourceSearchDecoration, wrapSourceSelection } from '../src/lib/editor/source/controller.ts';
 import { closestSearchMatch, findSourceMatches } from '../src/lib/editor/search.ts';
@@ -99,4 +100,18 @@ test('asset representation updates do not clear edits or become their own undo s
   assert.equal(editor.state.doc.toString(), '![image](.helixnotes/attachments/image.png) user edit');
   editor.undo();
   assert.equal(editor.state.doc.toString(), '![image](.helixnotes/attachments/image.png)');
+});
+
+test('native spellcheck is off by default and toggles without touching the note', () => {
+  let dirty = 0;
+  const editor = new SourceController((_, edited) => { if (edited) dirty++; });
+  editor.load('Teh note');
+  const spellcheck = () => editor.state.facet(EditorView.contentAttributes).map(attrs => attrs.spellcheck).filter(Boolean);
+  assert.deepEqual(spellcheck(), ['false']);
+  editor.setSpellcheck(true);
+  assert.deepEqual(spellcheck(), ['true']);
+  editor.setSpellcheck(false);
+  assert.deepEqual(spellcheck(), ['false']);
+  assert.equal(dirty, 0);
+  assert.equal(editor.state.doc.toString(), 'Teh note');
 });

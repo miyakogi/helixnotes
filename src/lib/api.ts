@@ -423,6 +423,10 @@ export async function setTypewriterScrolling(enabled: boolean): Promise<void> {
   return invoke('set_typewriter_scrolling', { enabled });
 }
 
+export async function setSpellcheck(enabled: boolean): Promise<void> {
+  return invoke('set_spellcheck', { enabled });
+}
+
 export async function setGeneralSettings(
   compactNotes: boolean,
   timeFormat: string,

@@ -2639,6 +2639,90 @@ pub fn set_typewriter_scrolling(state: State<'_, AppState>, enabled: bool) -> Re
     Ok(())
 }
 
+/// Dictionary names for the native spell checker, from the system languages in order of
+/// preference: `en-US` and `de_DE.UTF-8` become `en_US` and `de_DE`. English is always offered.
+#[cfg(any(target_os = "linux", test))]
+fn spellcheck_languages(locales: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    for locale in locales.into_iter().chain(["en-US".to_string()]) {
+        let tag = locale.split(['.', '@']).next().unwrap_or_default();
+        let mut parts = tag.split(['-', '_']);
+        let language = parts.next().unwrap_or_default().to_ascii_lowercase();
+        if !(2..=3).contains(&language.len()) || !language.bytes().all(|b| b.is_ascii_lowercase()) {
+            continue;
+        }
+        let region = parts
+            .find(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_alphabetic()))
+            .map(str::to_ascii_uppercase);
+        let name = match region {
+            Some(region) => format!("{language}_{region}"),
+            None => language,
+        };
+        if !languages.contains(&name) {
+            languages.push(name);
+        }
+    }
+    languages
+}
+
+/// WebKitGTK ignores the `spellcheck` attribute until spell checking is enabled on the web
+/// context and given languages. The other platforms' webviews need no setup.
+#[cfg(target_os = "linux")]
+pub fn apply_native_spellcheck(webview: &tauri::Webview, enabled: bool) {
+    use webkit2gtk::{WebContextExt, WebViewExt};
+    let languages = spellcheck_languages(sys_locale::get_locales());
+    let result = webview.with_webview(move |platform| {
+        let Some(context) = platform.inner().context() else {
+            return;
+        };
+        if enabled {
+            let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
+            context.set_spell_checking_languages(&languages);
+        }
+        context.set_spell_checking_enabled(enabled);
+    });
+    if let Err(error) = result {
+        log::warn!("Could not configure spell checking: {error}");
+    }
+}
+
+#[tauri::command]
+pub fn set_spellcheck(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    {
+        let mut config = state.config.lock().map_err(|error| error.to_string())?;
+        let mut next = config.clone();
+        next.spellcheck = enabled;
+        save_app_config(&next)?;
+        *config = next;
+    }
+    #[cfg(target_os = "linux")]
+    for window in app.webview_windows().values() {
+        apply_native_spellcheck(window.as_ref(), enabled);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+    Ok(())
+}
+
+#[cfg(test)]
+mod spellcheck_tests {
+    use super::spellcheck_languages;
+
+    #[test]
+    fn system_locales_become_dictionary_names_with_english_last() {
+        let locales = ["de-DE", "pt_BR.UTF-8", "zh-Hans-CN", "fr", "C", "de-DE", ""];
+        assert_eq!(
+            spellcheck_languages(locales.map(String::from)),
+            ["de_DE", "pt_BR", "zh_CN", "fr", "en_US"]
+        );
+        assert_eq!(spellcheck_languages(["en_US".to_string()]), ["en_US"]);
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn set_general_settings(

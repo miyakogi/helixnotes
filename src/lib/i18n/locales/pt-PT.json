@@ -616,6 +616,8 @@
   "ui.show_line_numbers": "Mostrar números de linha",
   "ui.typewriter_scrolling": "Deslocamento ao estilo de máquina de escrever",
   "ui.typewriter_scrolling_description": "Mantém a linha em que está a escrever perto do centro do editor.",
+  "ui.spellcheck": "Verificar ortografia",
+  "ui.spellcheck_description": "Sublinha palavras com erros enquanto escreve, usando o corretor ortográfico do sistema.",
   "ui.display_line_numbers_in_the_markdown_source_editor": "Mostrar números de linha no editor de código-fonte Markdown",
   "ui.open_notes_in_view_mode": "Abrir notas em modo de leitura",
   "ui.notes_open_as_read_only_by_default_click_the_eye_icon_to_switc_df703a": "As notas abrem só para leitura. Clique no ícone do olho para editar.",

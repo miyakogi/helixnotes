@@ -231,6 +231,8 @@ pub struct AppConfig {
     pub show_line_numbers: bool,
     #[serde(default)]
     pub typewriter_scrolling: bool,
+    #[serde(default)]
+    pub spellcheck: bool,
     #[serde(default = "default_true")]
     pub show_link_arrows: bool,
     #[serde(default = "default_true")]
@@ -396,6 +398,7 @@ impl Default for AppConfig {
             hide_title_in_body: false,
             show_line_numbers: false,
             typewriter_scrolling: false,
+            spellcheck: false,
             show_link_arrows: true,
             show_all_notes: true,
             show_quick_access: true,

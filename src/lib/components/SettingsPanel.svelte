@@ -7,7 +7,7 @@
 	import DailyNoteTemplate from './DailyNoteTemplate.svelte';
 	import NewNoteEditorSetting from './NewNoteEditorSetting.svelte';
 	import { newNoteEditorMode, type EditorMode } from '$lib/editor/mode';
-	import { setNewNoteEditorMode, setTypewriterScrolling } from '$lib/api';
+	import { setNewNoteEditorMode, setTypewriterScrolling, setSpellcheck } from '$lib/api';
 	import AiModelPicker from './AiModelPicker.svelte';
 	import { showSettings, syncState, theme, resolvedTheme, appConfig, platformIsMobile, activeVaultConfig, updateAvailable as globalUpdateAvailable, updateObj as globalUpdateObj, installType, settingsTab, vaultReady, androidApkUrl, checkForUpdateMobile, notebookSortMode, isManagedInstall, customThemes } from '$lib/stores/app';
 	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
@@ -976,6 +976,23 @@
 			savingTypewriterScrolling = false;
 		}
 	}
+	const spellcheck = $derived($appConfig?.spellcheck ?? false);
+	let savingSpellcheck = $state(false);
+	let spellcheckError = $state('');
+	async function toggleSpellcheck() {
+		if (savingSpellcheck) return;
+		const enabled = !spellcheck;
+		savingSpellcheck = true;
+		spellcheckError = '';
+		try {
+			await setSpellcheck(enabled);
+			appConfig.update(config => config ? { ...config, spellcheck: enabled } : config);
+		} catch (error) {
+			spellcheckError = String(error);
+		} finally {
+			savingSpellcheck = false;
+		}
+	}
 	const newNoteMode = $derived(newNoteEditorMode($appConfig));
 	async function saveNewNoteMode(mode: EditorMode) {
 		await setNewNoteEditorMode(mode);
@@ -1727,6 +1744,20 @@
 								</label>
 								{#if typewriterScrollingError}
 									<p class="setting-desc" role="alert">{$ui("ui.save_failed")} {typewriterScrollingError}</p>
+								{/if}
+								<label class="setting-toggle" style="margin-top: 12px;">
+									<span class="setting-label">
+										<span class="setting-name">{$ui("ui.spellcheck")}</span>
+										<span class="setting-desc">{$ui("ui.spellcheck_description")}</span>
+									</span>
+									<button type="button" class="toggle-switch" class:on={spellcheck} role="switch"
+										aria-checked={spellcheck} aria-label={$ui("ui.spellcheck")}
+										disabled={savingSpellcheck} onclick={toggleSpellcheck}>
+										<span class="toggle-knob"></span>
+									</button>
+								</label>
+								{#if spellcheckError}
+									<p class="setting-desc" role="alert">{$ui("ui.save_failed")} {spellcheckError}</p>
 								{/if}
 								<NewNoteEditorSetting value={newNoteMode} onchange={saveNewNoteMode} />
 							</div>

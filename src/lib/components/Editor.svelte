@@ -186,6 +186,7 @@
 		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
 	});
 	const trashPreview = $derived(isTrashedNote($activeNotePath, $appConfig?.active_vault));
+	const spellcheck = $derived($appConfig?.spellcheck ?? false);
 	const typewriterScrolling = $derived($appConfig?.typewriter_scrolling ?? false);
 	let typewriterFrame = 0;
 	// CM retains an immutable document; edits never bind a full source string to Svelte.
@@ -203,6 +204,11 @@
 			scheduleOutlineActive();
 		}
 	}, { paste: handleFilePaste, drop: handleFileDrop, scroll: scheduleOutlineActive });
+	$effect(() => {
+		source.setSpellcheck(spellcheck);
+		// The rich editor reads its attributes again on a state update; no transaction is needed.
+		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
+	});
 	const sourceAssetContext = $derived(`${$activeNotePath ?? ''}|${currentNoteAssetRoot() ?? ''}`);
 	let loadedPath = '';
 	type NoteScrollPosition = { rich: number; source: number };
@@ -5801,7 +5807,7 @@
 			],
 			content: html,
 			editorProps: {
-				attributes: { class: 'editor-content', spellcheck: 'false' },
+				attributes: () => ({ class: 'editor-content', spellcheck: spellcheck ? 'true' : 'false' }),
 				handleDOMEvents: {
 					// Prevent focus-caused scroll jumps when clicking details toggle buttons.
 					// Pre-focusing with preventScroll means TipTap's focus() call sees
