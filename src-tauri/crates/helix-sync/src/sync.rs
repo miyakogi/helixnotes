@@ -424,6 +424,18 @@ fn strong_etag(s: &str) -> String {
     }
 }
 
+/// The ETag a compressing proxy started from: Caddy and Apache append `-gzip`, `-br` or `-zstd`
+/// inside the quotes, Jetty `--gzip`, and some proxies `;gzip`. `None` when `etag` has no such
+/// suffix.
+fn without_encoding_suffix(etag: &str) -> Option<String> {
+    let inner = etag.strip_prefix('"')?.strip_suffix('"')?;
+    let at = inner.rfind(['-', ';'])?;
+    if !matches!(&inner[at + 1..], "gzip" | "br" | "zstd" | "deflate") {
+        return None;
+    }
+    Some(format!("\"{}\"", inner[..at].trim_end_matches('-')))
+}
+
 /// Percent-encode each path segment, keeping the `/` separators.
 fn encode_path(relpath: &str) -> String {
     relpath
@@ -915,13 +927,18 @@ impl WebdavClient {
                 resp.status().as_u16()
             ));
         }
-        let response_etag = resp
-            .headers()
-            .get("etag")
+        // Nextcloud and ownCloud repeat the untouched ETag in OC-ETag, because proxies that
+        // compress the response rewrite the ETag header.
+        let response_etag = ["oc-etag", "etag"]
+            .into_iter()
+            .find_map(|name| resp.headers().get(name))
             .and_then(|h| h.to_str().ok())
             .map(strong_etag)
             .unwrap_or_default();
-        if !expected_etag.is_empty() && !response_etag.is_empty() && response_etag != expected_etag
+        if !expected_etag.is_empty()
+            && !response_etag.is_empty()
+            && response_etag != expected_etag
+            && without_encoding_suffix(&response_etag).as_deref() != Some(expected_etag)
         {
             return Err(format!(
                 "Remote file {relpath} changed during sync; retry sync"
@@ -2989,6 +3006,46 @@ mod tests {
         assert!(requests[0]
             .to_ascii_lowercase()
             .contains("if-match: \"old\""));
+    }
+
+    // A proxy that compresses the download renames its ETag (#307).
+    #[test]
+    fn an_etag_rewritten_by_a_compressing_proxy_is_not_a_remote_change() {
+        let listed = r#"<multistatus><response><href>/vault/note.md</href><getetag>&quot;e1&quot;</getetag></response></multistatus>"#;
+        for rewritten in [
+            "ETag: \"e1-gzip\"",
+            "ETag: \"e1-zstd\"",
+            "ETag: \"e1--gzip\"",
+            "ETag: \"e1;br\"",
+            "ETag: W/\"e1-zstd\"",
+            "ETag: \"other\"\r\nOC-ETag: \"e1\"",
+        ] {
+            let status: &'static str = format!("200 OK\r\n{rewritten}").leak();
+            let (client, requests) =
+                webdav_test_client(vec![(status, "body"), ("207 Multi-Status", listed)]);
+            assert_eq!(
+                client.get("note.md", "\"e1\"").unwrap(),
+                b"body",
+                "{rewritten}"
+            );
+            requests.join().unwrap();
+        }
+        for changed in [
+            "ETag: \"e2-gzip\"",
+            "ETag: \"e1-other\"",
+            "ETag: \"e1\"\r\nOC-ETag: \"e2\"",
+        ] {
+            let status: &'static str = format!("200 OK\r\n{changed}").leak();
+            let (client, requests) = webdav_test_client(vec![(status, "newer")]);
+            assert!(
+                client
+                    .get("note.md", "\"e1\"")
+                    .unwrap_err()
+                    .contains("changed during sync"),
+                "{changed}"
+            );
+            assert_eq!(requests.join().unwrap().len(), 1);
+        }
     }
 
     #[test]
