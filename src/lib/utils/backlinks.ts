@@ -31,6 +31,42 @@ export function backlinkMentionKey(note: BacklinkNote, mention: BacklinkMention)
 	return `${note.source_path}:${mention.line}`;
 }
 
+export function findSourceWikiLinkMatches(
+	text: string,
+	linkText: string,
+): { from: number; to: number }[] {
+	const results: { from: number; to: number }[] = [];
+	let index = 0;
+	while (index + 1 < text.length) {
+		if (text[index] !== '[' || text[index + 1] !== '[') {
+			index += 1;
+			continue;
+		}
+		const contentStart = index + 2;
+		const end = text.indexOf(']]', contentStart);
+		if (end < 0) break;
+		const raw = text.slice(contentStart, end);
+		const pipe = raw.indexOf('|');
+		const reference = (pipe < 0 ? raw : raw.slice(0, pipe)).replace(/\\$/, '').trim();
+		let display = pipe < 0 ? raw.trim() : raw.slice(pipe + 1).trim();
+		if (!display) display = reference;
+		if (display === linkText) {
+			if (pipe < 0) {
+				const leading = raw.length - raw.trimStart().length;
+				const trailing = raw.length - raw.trimEnd().length;
+				results.push({ from: contentStart + leading, to: end - trailing });
+			} else {
+				const displayStart = contentStart + pipe + 1;
+				const leading = raw.slice(pipe + 1).length - raw.slice(pipe + 1).trimStart().length;
+				const trailing = raw.slice(pipe + 1).length - raw.slice(pipe + 1).trimEnd().length;
+				results.push({ from: displayStart + leading, to: end - trailing });
+			}
+		}
+		index = end + 2;
+	}
+	return results;
+}
+
 export function pickBacklinkMatch<T extends {
 	from: number;
 	to: number;

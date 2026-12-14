@@ -9,6 +9,7 @@ const {
   resizeBacklinksWidth,
   backlinkMentionKey,
   pickBacklinkMatch,
+  findSourceWikiLinkMatches,
 } = await import(new URL('./backlinks.ts', import.meta.url));
 
 const mention = (line) => ({
@@ -68,6 +69,14 @@ test('picks the second same link when its context follows the first mention', ()
     { from: 3, to: 4, beforeText: 'same first occurrence.\nmiddle line.\n', afterText: ' second occurrence.\n' },
   ];
   assert.equal(pickBacklinkMatch(candidates, 'middle line.\n', ' second occurrence.\n')?.from, 3);
+});
+
+test('finds only wiki-link matches in source text', () => {
+  const text = 'same [[Target|same]] plain same [[Other|same]] [[Target|same]]';
+  const matches = findSourceWikiLinkMatches(text, 'same');
+  assert.equal(matches.length, 3);
+  assert.equal(text.slice(matches[0].from, matches[0].to), 'same');
+  assert.equal(text.slice(matches[2].from, matches[2].to), 'same');
 });
 
 test('breaks a context tie with the occurrence index', () => {

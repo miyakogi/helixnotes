@@ -39,6 +39,7 @@
 	});
 
 	async function load(force: boolean) {
+		const request = ++requestSeq;
 		if (!vaultPath || !notePath) {
 			data = null;
 			loading = false;
@@ -55,7 +56,6 @@
 				return;
 			}
 		}
-		const request = ++requestSeq;
 		loading = true;
 		error = null;
 		try {

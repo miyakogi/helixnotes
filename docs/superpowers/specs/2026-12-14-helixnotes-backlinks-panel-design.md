@@ -92,7 +92,7 @@ pub struct BacklinkMention {
     pub before: String,       // previous line + text before the link on its line
     pub link_text: String,    // display text: alias when present, otherwise the link reference
     pub after: String,        // text after the link + next line
-    pub occurrence: usize,    // 0-based index among mentions with the same display text in this source note
+    pub occurrence: usize,    // 0-based rank among same-display wiki links in this source note, after frontmatter/code exclusion and before target filtering and per-line dedup; used only as a highlight tie-breaker
 }
 ```
 

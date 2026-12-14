@@ -206,7 +206,7 @@ In `src-tauri/src/commands.rs`, implement `scan_backlinks`:
 4. Skip self-links.
 5. Skip occurrences inside frontmatter, fenced code blocks, and inline code spans.
 6. Build context: previous line + text before the link; text after the link + next line; clip the combined `before + after` to 400 characters while keeping the link text.
-7. Assign `line` (1-based) and `occurrence` (0-based count of prior included mentions with the same display text in that source note).
+7. Assign `line` (1-based) and `occurrence` (0-based rank among same-display wiki links after frontmatter/code exclusion, before target filtering and per-line dedup). Amended after code review so the backend rank and the editor’s wiki-link-only candidates share one universe.
 8. Collapse mentions with the same source line.
 9. Sort notes by `source_title` case-insensitively, then by `source_path`.
 

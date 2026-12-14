@@ -1665,6 +1665,7 @@ struct PendingMention {
     before: String,
     link_text: String,
     after: String,
+    occurrence: usize,
 }
 
 fn frontmatter_end(body: &str) -> usize {
@@ -1689,30 +1690,71 @@ fn frontmatter_end(body: &str) -> usize {
 
 fn fenced_code_ranges(body: &str) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
-    let mut fence_start: Option<usize> = None;
+    let mut open: Option<(u8, usize, usize)> = None;
     let mut offset = 0;
     for line in body.split_inclusive('\n') {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            match fence_start {
-                Some(start) => {
-                    ranges.push((start, offset + line.len()));
-                    fence_start = None;
+        let marker = trimmed.as_bytes().first().copied();
+        if matches!(marker, Some(b'`') | Some(b'~')) {
+            let marker = marker.unwrap();
+            let run = trimmed.bytes().take_while(|byte| *byte == marker).count();
+            if run >= 3 {
+                match open {
+                    None => open = Some((marker, run, offset)),
+                    Some((open_marker, open_run, start))
+                        if open_marker == marker && run >= open_run =>
+                    {
+                        ranges.push((start, offset + line.len()));
+                        open = None;
+                    }
+                    Some(_) => {}
                 }
-                None => fence_start = Some(offset),
             }
         }
         offset += line.len();
     }
-    if let Some(start) = fence_start {
+    if let Some((_, _, start)) = open {
         ranges.push((start, body.len()));
     }
     ranges
 }
 
-fn in_inline_code(body: &str, offset: usize) -> bool {
-    let line_start = body[..offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    body[line_start..offset].matches('`').count() % 2 == 1
+fn inline_code_ranges(body: &str) -> Vec<(usize, usize)> {
+    let bytes = body.as_bytes();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index] == b'`' {
+            index += 1;
+        }
+        let run = index - start;
+        let mut scan = index;
+        let mut closing_end = None;
+        while scan < bytes.len() {
+            if bytes[scan] == b'`' {
+                let close_start = scan;
+                while scan < bytes.len() && bytes[scan] == b'`' {
+                    scan += 1;
+                }
+                if scan - close_start == run {
+                    closing_end = Some(scan);
+                    break;
+                }
+            } else {
+                scan += 1;
+            }
+        }
+        if let Some(end) = closing_end {
+            ranges.push((start, end));
+            index = end;
+        }
+    }
+    ranges
 }
 
 fn clip_context(mut before: String, mut after: String, max_chars: usize) -> (String, String) {
@@ -1749,7 +1791,11 @@ fn occurrence_is_in_body(body: &str, occurrence: &WikiLinkOccurrence) -> bool {
         && body.is_char_boundary(occurrence.end)
 }
 
-fn build_backlink_mention(body: &str, occurrence: &WikiLinkOccurrence) -> PendingMention {
+fn build_backlink_mention(
+    body: &str,
+    occurrence: &WikiLinkOccurrence,
+    occurrence_index: usize,
+) -> PendingMention {
     let line_start = body[..occurrence.start]
         .rfind('\n')
         .map(|i| i + 1)
@@ -1791,6 +1837,7 @@ fn build_backlink_mention(body: &str, occurrence: &WikiLinkOccurrence) -> Pendin
         before,
         link_text: occurrence.display.clone(),
         after,
+        occurrence: occurrence_index,
     }
 }
 
@@ -1848,33 +1895,49 @@ fn scan_backlinks(
         if source_idx == target_idx {
             continue;
         }
+        let has_resolving_link = note.links.iter().any(|occurrence| {
+            resolve_link_targets(&occurrence.target, &title_to_idxs, &relpath_to_idx)
+                .contains(&target_idx)
+        });
+        if !has_resolving_link {
+            continue;
+        }
         let body = std::fs::read_to_string(&note.path).unwrap_or_default();
         let frontmatter_end = frontmatter_end(&body);
-        let code_ranges = fenced_code_ranges(&body);
-        let mut pending = Vec::new();
+        let fence_ranges = fenced_code_ranges(&body);
+        let inline_ranges = inline_code_ranges(&body);
+        let excluded = |occurrence: &WikiLinkOccurrence| {
+            !occurrence_is_in_body(&body, occurrence)
+                || occurrence.start < frontmatter_end
+                || fence_ranges
+                    .iter()
+                    .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
+                || inline_ranges
+                    .iter()
+                    .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
+        };
 
+        let mut display_counts: HashMap<String, usize> = HashMap::new();
+        let mut ranks: Vec<Option<usize>> = Vec::with_capacity(note.links.len());
         for occurrence in &note.links {
-            if !occurrence_is_in_body(&body, occurrence) {
+            if excluded(occurrence) {
+                ranks.push(None);
                 continue;
             }
-            if occurrence.start < frontmatter_end {
-                continue;
-            }
-            if code_ranges
-                .iter()
-                .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
-            {
-                continue;
-            }
-            if in_inline_code(&body, occurrence.start) {
-                continue;
-            }
+            let next = display_counts.entry(occurrence.display.clone()).or_insert(0);
+            ranks.push(Some(*next));
+            *next += 1;
+        }
+
+        let mut pending = Vec::new();
+        for (occurrence, rank) in note.links.iter().zip(ranks.iter()) {
+            let Some(rank) = *rank else { continue };
             if !resolve_link_targets(&occurrence.target, &title_to_idxs, &relpath_to_idx)
                 .contains(&target_idx)
             {
                 continue;
             }
-            pending.push(build_backlink_mention(&body, occurrence));
+            pending.push(build_backlink_mention(&body, occurrence, rank));
         }
 
         pending.sort_by_key(|mention| mention.line);
@@ -1883,20 +1946,14 @@ fn scan_backlinks(
             continue;
         }
 
-        let mut occurrences: HashMap<String, usize> = HashMap::new();
         let mentions = pending
             .into_iter()
-            .map(|pending| {
-                let next = occurrences.entry(pending.link_text.clone()).or_insert(0);
-                let occurrence = *next;
-                *next += 1;
-                crate::types::BacklinkMention {
-                    line: pending.line,
-                    before: pending.before,
-                    link_text: pending.link_text,
-                    after: pending.after,
-                    occurrence,
-                }
+            .map(|pending| crate::types::BacklinkMention {
+                line: pending.line,
+                before: pending.before,
+                link_text: pending.link_text,
+                after: pending.after,
+                occurrence: pending.occurrence,
             })
             .collect();
 
@@ -2266,6 +2323,43 @@ mod backlink_scan_tests {
         assert_eq!(data.notes[0].mentions.len(), 1);
         assert!(mention.before.len() + mention.after.len() <= 400);
         assert_eq!(mention.link_text, "Target");
+    }
+
+    #[test]
+    fn backlinks_occurrence_counts_all_same_display_wiki_links() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        write(&vault.join("Other.md"), "---\ntitle: Other\n---\n");
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\n---\n[[Target|same]] [[Target|same]]\n[[Other|same]]\n[[Target|same]]\n",
+        );
+
+        let data = scan_backlinks(vault.to_str().unwrap(), vault.join("Target.md").to_str().unwrap()).unwrap();
+        assert_eq!(data.notes.len(), 1);
+        let mentions = &data.notes[0].mentions;
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(mentions[0].line, 4);
+        assert_eq!(mentions[0].occurrence, 0);
+        assert_eq!(mentions[1].line, 6);
+        assert_eq!(mentions[1].occurrence, 3);
+    }
+
+    #[test]
+    fn backlinks_skip_double_backtick_spans_and_nested_fences() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\n---\nDouble ``[[Target]]`` span.\nUnmatched ` tick then [[Target]] visible.\n````\n```\n[[Target]]\n````\nVisible [[Target]] again.\n",
+        );
+
+        let data = scan_backlinks(vault.to_str().unwrap(), vault.join("Target.md").to_str().unwrap()).unwrap();
+        assert_eq!(data.notes.len(), 1);
+        let lines: Vec<usize> = data.notes[0].mentions.iter().map(|mention| mention.line).collect();
+        assert_eq!(lines, [5, 10]);
     }
 
     #[test]

@@ -82,7 +82,7 @@
 	import { assetSourceToMarkdown, assetUrlToLocalPath, encodeMarkdownPath, resolveFileReference, noteAssetRoot, isTrashedNote } from '$lib/utils/paths';
 	import GraphView from './GraphView.svelte';
 	import BacklinksPanel from './BacklinksPanel.svelte';
-	import { resizeBacklinksWidth, pickBacklinkMatch } from '$lib/utils/backlinks';
+	import { resizeBacklinksWidth, pickBacklinkMatch, findSourceWikiLinkMatches } from '$lib/utils/backlinks';
 	import TagSuggestInput from './TagSuggestInput.svelte';
 	import TagLabel from './TagLabel.svelte';
 	import ImageViewer from './ImageViewer.svelte';
@@ -318,12 +318,7 @@
 	}
 
 	function toggleBacklinksPanel() {
-		if (showBacklinks) {
-			showBacklinks = false;
-			return;
-		}
-		showBacklinks = true;
-		tick().then(() => backlinksPanel?.refresh());
+		showBacklinks = !showBacklinks;
 	}
 
 	function closeBacklinks() {
@@ -342,7 +337,7 @@
 		if ($sourceMode) {
 			if (!source.view) return false;
 			const text = source.state.doc.toString();
-			const matches = findSourceMatches(text, mention.link_text, { matchCase: true, wholeWord: false });
+			const matches = findSourceWikiLinkMatches(text, mention.link_text);
 			if (!matches.length) {
 				showBacklinkNotFound();
 				return false;
@@ -366,7 +361,13 @@
 		const currentEditor = editor;
 		if (!currentEditor || currentEditor.isDestroyed) return false;
 		const view = currentEditor.view;
-		const matches = findDocumentMatches(view.state.doc, mention.link_text, { matchCase: true, wholeWord: false });
+		const matches: { from: number; to: number }[] = [];
+		view.state.doc.descendants((node, pos) => {
+			if (!node.isText || node.text !== mention.link_text) return true;
+			if (!node.marks.some((mark) => mark.type.name === 'wikiLink')) return true;
+			matches.push({ from: pos, to: pos + node.text.length });
+			return false;
+		});
 		if (!matches.length) {
 			showBacklinkNotFound();
 			return false;
@@ -407,13 +408,36 @@
 		}));
 	}
 
+	async function navigateToBacklinkDirect(path: string): Promise<boolean> {
+		const isCurrent = beginEditorNoteNavigation();
+		const vault = $appConfig?.active_vault;
+		if (!isCurrent() || !vault) return false;
+		wikiLinkNavDisambig = null;
+		try {
+			const absPath = resolveNotePath(path);
+			if (absPath === $activeNotePath) return true;
+			const content = await readNote(vault, absPath);
+			if (!isCurrent()) return false;
+			if (!(await flushSave()) || !isCurrent()) return false;
+			$activeNote = content;
+			$activeNotePath = absPath;
+			return true;
+		} catch (e) {
+			console.error('Failed to open backlink source:', e);
+			return false;
+		}
+	}
+
 	async function navigateToBacklink(path: string, title: string, mention?: BacklinkMention) {
 		if (!mention) {
-			await navigateToWikiLink(path, title);
+			if (!(await navigateToBacklinkDirect(path))) backlinksPanel?.refresh();
 			return;
 		}
 		const request = ++backlinkRevealRequest;
-		await navigateToWikiLink(path, title);
+		if (!(await navigateToBacklinkDirect(path))) {
+			backlinksPanel?.refresh();
+			return;
+		}
 		scheduleBacklinkReveal(path, mention, request);
 	}
 
@@ -714,8 +738,8 @@
 		});
 	}
 
-	$effect(() => { onOutlineChange?.(showOutline && !showHistory, outlinePanelId); });
-	$effect(() => { onBacklinksChange?.(showBacklinks && !showHistory); });
+	$effect(() => { onOutlineChange?.(showOutline, outlinePanelId); });
+	$effect(() => { onBacklinksChange?.(showBacklinks); });
 
 	$effect(() => {
 		const open = initialOutlineOpen;
@@ -734,7 +758,6 @@
 		const open = initialBacklinksOpen;
 		if (open === showBacklinks) return;
 		showBacklinks = open;
-		if (open) tick().then(() => backlinksPanel?.refresh());
 	});
 	$effect(() => {
 		const active = outlineActive;
