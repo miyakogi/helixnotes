@@ -29,6 +29,14 @@ test('task decorations include nested tasks once, but never style ordinary prose
   assert.deepEqual(buildTaskMetaDecorations(schema.node('doc', null, [p('!high'), p('due:2026-09-27')])).find(), []);
 });
 
+test('task decorations dim the full datetime due token, not just its date part', () => {
+  const doc = schema.node('doc', null, [
+    list(item(p('ship !high due:2026-12-14T15:00')), item(p('plain due:2026-12-15'))),
+  ]);
+  const tokens = buildTaskMetaDecorations(doc).find().map(({ from, to }) => doc.textBetween(from, to));
+  assert.deepEqual(tokens, ['!high', 'due:2026-12-14T15:00', 'due:2026-12-15']);
+});
+
 test('placeholder follows an empty nested paragraph and disappears when that paragraph gains content', () => {
   const doc = schema.node('doc', null, [p('before'), list(item(p()))]);
   let emptyPosition;

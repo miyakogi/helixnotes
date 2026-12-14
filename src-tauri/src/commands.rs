@@ -2086,8 +2086,12 @@ fn parse_note_tasks(note_path: &str, note_title: &str, body: &str) -> Vec<TaskIt
 
     static TASK_RE: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^\s*[-*]\s\[([ xX])\]\s+(.+?)\s*$").unwrap());
-    static DUE_RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"\bdue:(\d{4}-\d{2}-\d{2})\b").unwrap());
+    static DUE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"\bdue:(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)\b",
+        )
+        .unwrap()
+    });
     static PRIORITY_RE: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"(?i)(?:^|\s)!(high|medium|med|low)\b").unwrap());
 
@@ -2454,7 +2458,7 @@ mod dot_named_vault_tests {
 
 #[cfg(test)]
 mod task_tests {
-    use super::scan_tasks;
+    use super::{scan_tasks, set_due_on_line};
 
     #[test]
     fn targeted_task_scan_limits_results_and_keeps_task_metadata() {
@@ -2489,6 +2493,46 @@ mod task_tests {
         )
         .unwrap()
         .is_empty());
+    }
+
+    #[test]
+    fn task_scan_parses_taskwarrior_style_datetime_due_values() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(
+            vault.path().join("Tasks.md"),
+            "- [ ] Naive due:2026-12-14T15:00\n- [ ] Seconds due:2026-12-15T09:30:00\n- [ ] Zulu due:2026-12-16T18:00Z\n- [ ] Offset due:2026-12-17T09:30:00+09:00\n- [ ] Compact offset due:2026-12-18T09:30+0900\n",
+        )
+        .unwrap();
+
+        let tasks = scan_tasks(&vault.path().to_string_lossy(), None).unwrap();
+        let dues: Vec<Option<&str>> = tasks.iter().map(|task| task.due.as_deref()).collect();
+        assert_eq!(
+            dues,
+            [
+                Some("2026-12-14T15:00"),
+                Some("2026-12-15T09:30:00"),
+                Some("2026-12-16T18:00Z"),
+                Some("2026-12-17T09:30:00+09:00"),
+                Some("2026-12-18T09:30+0900"),
+            ]
+        );
+        assert_eq!(tasks[0].text, "Naive");
+    }
+
+    #[test]
+    fn set_due_on_line_replaces_datetime_due_values() {
+        assert_eq!(
+            set_due_on_line("- [ ] Ship due:2026-12-14T15:00", Some("2026-12-20")),
+            "- [ ] Ship due:2026-12-20"
+        );
+        assert_eq!(
+            set_due_on_line("- [ ] Ship due:2026-12-14", Some("2026-12-20T09:30")),
+            "- [ ] Ship due:2026-12-20T09:30"
+        );
+        assert_eq!(
+            set_due_on_line("- [ ] Ship due:2026-12-14T15:00+09:00", None),
+            "- [ ] Ship"
+        );
     }
 
     #[test]
@@ -2625,7 +2669,10 @@ pub async fn set_task_priority(
 }
 
 fn set_due_on_line(line: &str, due: Option<&str>) -> String {
-    let due_re = regex::Regex::new(r"(?:^|\s)due:\d{4}-\d{2}-\d{2}\b").unwrap();
+    let due_re = regex::Regex::new(
+        r"(?:^|\s)due:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\b",
+    )
+    .unwrap();
     let stripped = due_re.replace_all(line, "").to_string();
     let stripped = stripped.trim_end();
     match due {
@@ -2643,8 +2690,12 @@ pub async fn set_task_due(
     raw_line: String,
     due: Option<String>,
 ) -> Result<(), String> {
-    // Validate format (YYYY-MM-DD); None/empty clears the due date.
-    let date_re = regex::Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap();
+    // Validate format (YYYY-MM-DD or ISO datetime, Taskwarrior-style input);
+    // None/empty clears the due date.
+    let date_re = regex::Regex::new(
+        r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$",
+    )
+    .unwrap();
     let due_val: Option<&str> = match due.as_deref() {
         None | Some("") => None,
         Some(d) if date_re.is_match(d) => Some(d),

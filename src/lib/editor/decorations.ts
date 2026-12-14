@@ -1,6 +1,7 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { TASK_DUE_DECORATION_RE } from '../utils/task-filter.ts';
 
 const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
@@ -37,7 +38,7 @@ export function buildCodeCopyDecorations(doc: ProseMirrorNode): DecorationSet {
 }
 
 const priority = /(^|\s)(!(?:high|medium|med|low))\b/gi;
-const due = /\bdue:\d{4}-\d{2}-\d{2}\b/gi;
+const due = TASK_DUE_DECORATION_RE;
 
 export function buildTaskMetaDecorations(doc: ProseMirrorNode): DecorationSet {
 	const decorations: Decoration[] = [];

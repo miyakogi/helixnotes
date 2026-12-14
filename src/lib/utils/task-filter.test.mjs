@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchesTaskDueFilter } from './task-filter.ts';
+import {
+	matchesTaskDueFilter,
+	taskDueDateKey,
+	taskDueDatePart,
+	taskDueTimePart,
+	taskDueSortValue,
+	formatTaskDue,
+	isTaskDueOverdue,
+	TASK_DUE_DECORATION_RE,
+} from './task-filter.ts';
 import { formatLocalDate } from './time.ts';
 
 const today = '2027-01-01';
@@ -24,6 +33,64 @@ test('Overdue never includes a completed task, while Today and all still do', ()
 test('clearing the date filter restores dated and undated tasks', () => {
   assert.equal(matchesTaskDueFilter(null, 'all', today), true);
   assert.equal(matchesTaskDueFilter('2027-01-02', 'all', today), true);
+});
+
+test('datetime due values group by their local calendar date', () => {
+	assert.equal(taskDueDateKey('2027-01-01'), '2027-01-01');
+	assert.equal(taskDueDateKey('2027-01-01T15:00'), '2027-01-01');
+	assert.equal(taskDueDateKey('2027-01-01T15:00:30'), '2027-01-01');
+	assert.equal(taskDueDateKey('2027-01-01T01:00:00+09:00'), formatLocalDate(new Date('2027-01-01T01:00:00+09:00')));
+	assert.equal(taskDueDateKey('2027-01-01T00:30:00Z'), formatLocalDate(new Date('2027-01-01T00:30:00Z')));
+	assert.equal(taskDueDateKey(null), null);
+});
+
+test('today filter includes datetime dues on the local day', () => {
+	const dues = ['2026-12-31T23:59', '2027-01-01T00:00', '2027-01-01T15:00', '2027-01-02T00:00'];
+	assert.deepEqual(
+		dues.filter((due) => matchesTaskDueFilter(due, 'today', today)),
+		['2027-01-01T00:00', '2027-01-01T15:00'],
+	);
+});
+
+test('overdue compares datetimes by instant but date-only dues by day', () => {
+	const now = new Date(2027, 0, 1, 10, 0);
+	assert.equal(isTaskDueOverdue('2027-01-01T09:00', today, false, now), true);
+	assert.equal(isTaskDueOverdue('2027-01-01T11:00', today, false, now), false);
+	assert.equal(isTaskDueOverdue('2027-01-01', today, false, now), false);
+	assert.equal(isTaskDueOverdue('2026-12-31', today, false, now), true);
+	assert.equal(isTaskDueOverdue('2027-01-01T09:00', today, true, now), false);
+	assert.equal(matchesTaskDueFilter('2027-01-01T09:00', 'overdue', today, false, now), true);
+});
+
+test('due parts and display formatting split date and local time', () => {
+	assert.equal(taskDueDatePart('2027-01-01T15:00'), '2027-01-01');
+	assert.equal(taskDueTimePart('2027-01-01T15:00'), '15:00');
+	assert.equal(taskDueTimePart('2027-01-01'), '');
+	assert.equal(taskDueDatePart(null), '');
+	assert.equal(formatTaskDue('2027-01-01'), '2027-01-01');
+	assert.equal(formatTaskDue('2027-01-01T15:00'), '2027-01-01 15:00');
+	assert.equal(formatTaskDue('2027-01-01T15:00:30'), '2027-01-01 15:00');
+	assert.equal(formatTaskDue(null), null);
+});
+
+test('due sort values order date-only midnight before same-day times', () => {
+	assert.ok(taskDueSortValue('2027-01-01') < taskDueSortValue('2027-01-01T15:00'));
+	assert.ok(taskDueSortValue('2027-01-01T15:00') < taskDueSortValue('2027-01-02'));
+	assert.equal(taskDueSortValue(null), Number.MAX_SAFE_INTEGER);
+});
+
+test('due decoration pattern covers date and datetime forms in full', () => {
+	for (const due of [
+		'due:2026-12-14',
+		'due:2026-12-14T15:00',
+		'due:2026-12-14T15:00:30',
+		'due:2026-12-14T15:00Z',
+		'due:2026-12-14T15:00+09:00',
+		'due:2026-12-14T15:00+0900',
+	]) {
+		const match = [...`Task ${due} end`.matchAll(TASK_DUE_DECORATION_RE)][0];
+		assert.equal(match?.[0], due, due);
+	}
 });
 
 test('task date keys use the local calendar rather than a locale-specific display string', () => {

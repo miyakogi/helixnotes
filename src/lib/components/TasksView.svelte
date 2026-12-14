@@ -9,7 +9,16 @@
 	import type { TaskItem, FileEvent } from '$lib/types';
 	import { isCurrentVaultEvent } from '$lib/utils/note-list-updates';
 	import { formatLocalDate } from '$lib/utils/time';
-	import { matchesTaskDueFilter, type TaskDueFilter } from '$lib/utils/task-filter';
+	import {
+		formatTaskDue,
+		isTaskDueOverdue,
+		matchesTaskDueFilter,
+		taskDueDateKey,
+		taskDueDatePart,
+		taskDueSortValue,
+		taskDueTimePart,
+		type TaskDueFilter,
+	} from '$lib/utils/task-filter';
 
 	let { onOpenTask = (_t: TaskItem) => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {} }: {
 		onOpenTask?: (t: TaskItem) => void;
@@ -145,8 +154,8 @@
 				const d = a.note_title.localeCompare(b.note_title);
 				if (d) return d;
 			} else {
-				const ad = a.due ?? '9999-99-99';
-				const bd = b.due ?? '9999-99-99';
+				const ad = taskDueSortValue(a.due);
+				const bd = taskDueSortValue(b.due);
 				if (ad !== bd) return ad < bd ? -1 : 1;
 			}
 			return a.text.localeCompare(b.text);
@@ -158,9 +167,21 @@
 
 	function dueClass(due: string | null, completed: boolean): string {
 		if (!due || completed) return '';
-		if (due < today) return 'overdue';
-		if (due === today) return 'duetoday';
+		if (isTaskDueOverdue(due, today, completed)) return 'overdue';
+		if (taskDueDateKey(due) === today) return 'duetoday';
 		return '';
+	}
+
+	function applyDueInputs(t: TaskItem) {
+		const dateInput = document.getElementById('task-due-date') as HTMLInputElement | null;
+		const timeInput = document.getElementById('task-due-time') as HTMLInputElement | null;
+		const date = dateInput?.value ?? '';
+		if (!date) {
+			void chooseDue(t, null);
+			return;
+		}
+		const time = timeInput?.value ?? '';
+		void chooseDue(t, time ? `${date}T${time}` : date);
 	}
 
 	async function toggle(t: TaskItem) {
@@ -201,10 +222,11 @@
 	const tasksByDate = $derived.by(() => {
 		const m = new Map<string, TaskItem[]>();
 		for (const t of matchingTasks) {
-			if (!t.due) continue;
-			const arr = m.get(t.due);
+			const dateKey = taskDueDateKey(t.due);
+			if (!dateKey) continue;
+			const arr = m.get(dateKey);
 			if (arr) arr.push(t);
-			else m.set(t.due, [t]);
+			else m.set(dateKey, [t]);
 		}
 		return m;
 	});
@@ -332,15 +354,24 @@
 							title={$ui("ui.set_due_date")}
 							aria-label={$ui("ui.set_due_date")}
 							onclick={(e) => { e.stopPropagation(); prioMenuFor = null; dueMenuFor = dueMenuFor === rowKey(t) ? null : rowKey(t); }}
-						>{t.due ?? 'due'}</button>
+						>{formatTaskDue(t.due) ?? 'due'}</button>
 						{#if dueMenuFor === rowKey(t)}
 							<div class="due-menu">
 								<input
+									id="task-due-date"
 									class="due-input"
 									type="date"
-									value={t.due ?? ''}
+									value={taskDueDatePart(t.due)}
 									onclick={(e) => e.stopPropagation()}
-									onchange={(e) => { e.stopPropagation(); chooseDue(t, (e.target as HTMLInputElement).value || null); }}
+									onchange={(e) => { e.stopPropagation(); applyDueInputs(t); }}
+								/>
+								<input
+									id="task-due-time"
+									class="due-input"
+									type="time"
+									value={taskDueTimePart(t.due)}
+									onclick={(e) => e.stopPropagation()}
+									onchange={(e) => { e.stopPropagation(); applyDueInputs(t); }}
 								/>
 								{#if t.due}<button class="prio-opt prio-clear" onclick={(e) => { e.stopPropagation(); chooseDue(t, null); }}>{$ui("ui.clear")}</button>{/if}
 							</div>
