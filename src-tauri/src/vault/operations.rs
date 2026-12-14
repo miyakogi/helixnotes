@@ -23,6 +23,51 @@ fn canonicalize_path(path: &Path, label: &str) -> Result<PathBuf, String> {
     fs::canonicalize(path).map_err(|error| format!("Invalid {label}: {error}"))
 }
 
+/// Open a file for reading without following a symlink in its last component.
+///
+/// `O_NOFOLLOW` alone is not enough. Flatpak vaults live in the document portal, which reopens
+/// files through `/proc/self/fd` and, before xdg-desktop-portal 1.18.2, passes the flag along, so
+/// every such open fails with ELOOP even for a regular file. Those opens are checked by identity
+/// instead.
+pub fn open_without_following(path: &Path) -> std::io::Result<fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+        {
+            Err(refused) if refused.raw_os_error() == Some(libc::ELOOP) => {
+                open_same_file(path, refused)
+            }
+            result => result,
+        }
+    }
+    #[cfg(not(unix))]
+    fs::File::open(path)
+}
+
+/// Open `path` only if it is not a symlink and the opened file is the one that was checked.
+/// Anything else returns `refused`, the error of the `O_NOFOLLOW` open this replaces.
+#[cfg(unix)]
+fn open_same_file(path: &Path, refused: std::io::Error) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let before = fs::symlink_metadata(path)?;
+    if before.file_type().is_symlink() {
+        return Err(refused);
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let opened = file.metadata()?;
+    if opened.dev() != before.dev() || opened.ino() != before.ino() {
+        return Err(refused);
+    }
+    Ok(file)
+}
+
 fn ensure_vault_content_path(
     vault_path: &str,
     requested_path: &Path,
@@ -4092,6 +4137,30 @@ mod tests {
             gray_matter::Matter::<crate::vault::frontmatter::BoundedYaml>::new().parse(&saved.raw);
         let fields: serde_yaml::Value = parsed.data.unwrap().deserialize().unwrap();
         assert_eq!(fields["aliases"][0].as_str(), Some("Legacy"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identity_checked_open_reads_regular_files_and_refuses_links() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.md");
+        let link = dir.path().join("link.md");
+        fs::write(&path, "contents").unwrap();
+        symlink(&path, &link).unwrap();
+        for open in [
+            super::open_without_following as fn(&std::path::Path) -> std::io::Result<fs::File>,
+            |path| super::open_same_file(path, std::io::Error::from_raw_os_error(libc::ELOOP)),
+        ] {
+            let mut contents = String::new();
+            open(&path).unwrap().read_to_string(&mut contents).unwrap();
+            assert_eq!(contents, "contents");
+            assert_eq!(open(&link).unwrap_err().raw_os_error(), Some(libc::ELOOP));
+            assert_eq!(
+                open(&dir.path().join("missing.md")).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
     }
 
     #[test]
