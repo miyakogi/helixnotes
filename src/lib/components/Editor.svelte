@@ -211,7 +211,21 @@
 	});
 	const sourceAssetContext = $derived(`${$activeNotePath ?? ''}|${currentNoteAssetRoot() ?? ''}`);
 	let loadedPath = '';
-	type NoteScrollPosition = { rich: number; source: number };
+	// Where each note was left this session (scroll and caret per editor surface), so reopening it
+	// puts the caret back too: the editor takes focus on open, so a caret left at the top would
+	// throw the next keystroke back to the start of a long note.
+	type NoteCaret = { anchor: number; head: number };
+	type NoteScrollPosition = { rich: number; source: number; richCaret?: NoteCaret; sourceCaret?: NoteCaret };
+
+	/**
+	 * Where the source text ends, ignoring trailing whitespace. Source carets are counted back from
+	 * here: depending on how the source view was filled, the text may or may not start with the
+	 * title heading and end with a newline, which would shift a caret counted from either raw end.
+	 */
+	function sourceContentEnd(doc: { length: number; sliceString(from: number, to?: number): string }): number {
+		const from = Math.max(0, doc.length - 1000);
+		return from + doc.sliceString(from).trimEnd().length;
+	}
 	const MAX_NOTE_SCROLL_POSITIONS = 200;
 	const noteScrollPositions = new Map<string, NoteScrollPosition>();
 	let pendingContent = $state<string | null>(null);
@@ -4161,9 +4175,15 @@
 		if (!loadedPath) return;
 		const previous = noteScrollPositions.get(loadedPath) ?? { rich: 0, source: 0 };
 		const editorBody = editorElement?.closest('.editor-body') as HTMLElement | null;
+		const sourceSelection = source.view?.state.selection.main;
+		const richSelection = editor && !editor.isDestroyed ? editor.state.selection : null;
 		const position = $sourceMode
-			? { ...previous, source: source.view?.scrollDOM.scrollTop ?? previous.source }
-			: { ...previous, rich: editorBody?.scrollTop ?? previous.rich };
+			? { ...previous, source: source.view?.scrollDOM.scrollTop ?? previous.source,
+				sourceCaret: sourceSelection && source.view
+					? { anchor: sourceContentEnd(source.view.state.doc) - sourceSelection.anchor, head: sourceContentEnd(source.view.state.doc) - sourceSelection.head }
+					: previous.sourceCaret }
+			: { ...previous, rich: editorBody?.scrollTop ?? previous.rich,
+				richCaret: richSelection ? { anchor: richSelection.anchor, head: richSelection.head } : previous.richCaret };
 
 		// Refresh insertion order so the cap evicts the least recently viewed note.
 		noteScrollPositions.delete(loadedPath);
@@ -4255,7 +4275,16 @@
 			source.load(stripTitleH1(content));
 			if (editorBody) editorBody.scrollTop = 0;
 			tick().then(() => {
-				if (saves.isCurrentSession(loadSnapshot) && source.view) restoreNoteScroll(source.view.scrollDOM, scrollPosition?.source ?? 0, path);
+				if (!saves.isCurrentSession(loadSnapshot) || !source.view) return;
+				restoreNoteScroll(source.view.scrollDOM, scrollPosition?.source ?? 0, path);
+				const caret = scrollPosition?.sourceCaret;
+				if (caret && path === loadedPath) {
+					const doc = source.view.state.doc;
+					const end = sourceContentEnd(doc);
+					const place = (fromEnd: number) => Math.max(0, Math.min(doc.length, end - fromEnd));
+					// No scrollIntoView: the scroll position was just restored.
+					source.view.dispatch({ selection: { anchor: place(caret.anchor), head: place(caret.head) } });
+				}
 			});
 			isLoadingNote = false;
 			updateCounts();
@@ -4276,10 +4305,17 @@
 					tick().then(() => {
 						if (!saves.isCurrentSession(loadSnapshot) || path !== loadedPath) return;
 						if (editorBody) restoreNoteScroll(editorBody, scrollPosition?.rich ?? 0, path);
-						// Explicitly reset ProseMirror selection to start so TipTap's focus()
-						// (triggered by checkbox clicks etc.) doesn't scroll to the old note's cursor position.
+						// Explicitly set the ProseMirror selection, to where this note was left this session or else
+						// its start, so TipTap's focus() (triggered by checkbox clicks etc.) doesn't scroll to the
+						// old note's cursor position.
 						if (editor) {
-							const tr = editor.state.tr.setSelection(TextSelection.atStart(editor.state.doc));
+							const doc = editor.state.doc;
+							const caret = scrollPosition?.richCaret;
+							const clamp = (pos: number) => Math.max(0, Math.min(pos, doc.content.size));
+							const selection = caret
+								? TextSelection.between(doc.resolve(clamp(caret.anchor)), doc.resolve(clamp(caret.head)))
+								: TextSelection.atStart(doc);
+							const tr = editor.state.tr.setSelection(selection);
 							// No tr.scrollIntoView() - must not trigger any scroll
 							editor.view.dispatch(tr);
 						}
