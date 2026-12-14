@@ -1219,5 +1219,17 @@
   "mcp.failed": "MCP: {error}",
   "mcp.confirmWrite": "¿Permitir que tu cliente MCP edite notas en «{vault}»? Podrá cambiar texto, títulos, etiquetas y elementos fijados. Se usan el guardado y el historial normales; los borradores sin guardar bloquean los cambios. Continúa solo si confías en este cliente.",
   "mcp.applying": "Aplicando un cambio MCP…",
-  "mcp.chooseVault": "Elegir bóveda"
+  "mcp.chooseVault": "Elegir bóveda",
+  "ui.backlinks": "Backlinks",
+  "ui.close_backlinks": "Close backlinks",
+  "ui.resize_backlinks": "Resize backlinks",
+  "ui.no_backlinks": "No backlinks yet.",
+  "ui.backlinks_loading": "Loading backlinks...",
+  "ui.backlinks_failed": "Could not load backlinks: {error}",
+  "ui.backlinks_more": "Show {value0} more",
+  "ui.backlinks_show_more": "Show more",
+  "ui.backlinks_show_less": "Show less",
+  "ui.backlinks_line": "Line {value0}",
+  "ui.backlink_not_found": "Could not locate the linked text in the rendered note.",
+  "ui.backlinks_open_source": "Open source note"
 }

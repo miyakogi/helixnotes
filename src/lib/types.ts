@@ -192,6 +192,7 @@ export interface VaultState {
   sidebar_width: number;
   notelist_width: number;
   outline_width?: number;
+  backlinks_width?: number;
   sidebar_collapsed: boolean;
   notelist_collapsed: boolean;
   collapsed_notebooks: string[];
@@ -207,6 +208,24 @@ export interface VaultState {
   tasks_hide_completed?: boolean;
   tasks_only_flagged?: boolean;
   tasks_sort?: string;
+}
+
+export interface BacklinkMention {
+  line: number;
+  before: string;
+  link_text: string;
+  after: string;
+  occurrence: number;
+}
+
+export interface BacklinkNote {
+  source_path: string;
+  source_title: string;
+  mentions: BacklinkMention[];
+}
+
+export interface BacklinksData {
+  notes: BacklinkNote[];
 }
 
 export interface SearchMatch {

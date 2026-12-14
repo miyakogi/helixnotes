@@ -1219,5 +1219,17 @@
   "mcp.failed": "MCP: {error}",
   "mcp.confirmWrite": "Разрешить MCP-клиенту редактировать заметки в «{vault}»? Он сможет менять текст, заголовки, теги и закрепление. Используются обычное сохранение и история; несохранённые черновики блокируют изменения. Продолжайте, только если доверяете клиенту.",
   "mcp.applying": "Применяется изменение через MCP…",
-  "mcp.chooseVault": "Выбрать хранилище"
+  "mcp.chooseVault": "Выбрать хранилище",
+  "ui.backlinks": "Backlinks",
+  "ui.close_backlinks": "Close backlinks",
+  "ui.resize_backlinks": "Resize backlinks",
+  "ui.no_backlinks": "No backlinks yet.",
+  "ui.backlinks_loading": "Loading backlinks...",
+  "ui.backlinks_failed": "Could not load backlinks: {error}",
+  "ui.backlinks_more": "Show {value0} more",
+  "ui.backlinks_show_more": "Show more",
+  "ui.backlinks_show_less": "Show less",
+  "ui.backlinks_line": "Line {value0}",
+  "ui.backlink_not_found": "Could not locate the linked text in the rendered note.",
+  "ui.backlinks_open_source": "Open source note"
 }

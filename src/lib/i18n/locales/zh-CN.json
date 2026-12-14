@@ -1219,5 +1219,17 @@
   "mcp.failed": "MCP：{error}",
   "mcp.confirmWrite": "允许你的 MCP 客户端编辑“{vault}”中的笔记吗？它可以更改文本、标题、标签和置顶状态。编辑会走正常的保存和历史记录流程；未保存的草稿会阻止编辑。仅在你信任此客户端时继续。",
   "mcp.applying": "正在应用 MCP 编辑…",
-  "mcp.chooseVault": "选择仓库"
+  "mcp.chooseVault": "选择仓库",
+  "ui.backlinks": "Backlinks",
+  "ui.close_backlinks": "Close backlinks",
+  "ui.resize_backlinks": "Resize backlinks",
+  "ui.no_backlinks": "No backlinks yet.",
+  "ui.backlinks_loading": "Loading backlinks...",
+  "ui.backlinks_failed": "Could not load backlinks: {error}",
+  "ui.backlinks_more": "Show {value0} more",
+  "ui.backlinks_show_more": "Show more",
+  "ui.backlinks_show_less": "Show less",
+  "ui.backlinks_line": "Line {value0}",
+  "ui.backlink_not_found": "Could not locate the linked text in the rendered note.",
+  "ui.backlinks_open_source": "Open source note"
 }

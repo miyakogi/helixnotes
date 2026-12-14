@@ -1386,28 +1386,79 @@ pub async fn get_graph_data(
         .map_err(|error| error.to_string())?
 }
 
-/// Wiki-link targets in `body`, in order, with `|alias`, `#heading` and `^block` removed and
-/// lowercased (inline scan, no regex).
-fn extract_wiki_links(body: &str) -> Vec<String> {
+#[tauri::command]
+pub async fn get_backlinks(
+    state: State<'_, AppState>,
+    vault_path: String,
+    note_path: String,
+) -> Result<crate::types::BacklinksData, String> {
+    state.validate_vault(&vault_path)?;
+    tauri::async_runtime::spawn_blocking(move || scan_backlinks(&vault_path, &note_path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// One wiki-link occurrence in a note body. `target` is lowercased and has
+/// `|alias`, `#heading` and `^block` removed; `display` is the rendered text.
+struct WikiLinkOccurrence {
+    target: String,
+    display: String,
+    start: usize,
+    end: usize,
+}
+
+/// Note metadata and wiki-link occurrences collected by the shared vault scan.
+struct ScannedNote {
+    path: String,
+    canonical_path: String,
+    title: String,
+    links: Vec<WikiLinkOccurrence>,
+}
+
+/// Wiki-link occurrences in `body`, in order, with `|alias`, `#heading` and `^block`
+/// removed from the target and the display text preserved (inline scan, no regex).
+fn extract_wiki_link_occurrences(body: &str) -> Vec<WikiLinkOccurrence> {
     let mut links = Vec::new();
     let bytes = body.as_bytes();
     let len = bytes.len();
     let mut i = 0;
     while i + 1 < len {
         if bytes[i] == b'[' && bytes[i + 1] == b'[' {
+            let link_start = i;
             i += 2;
-            let start = i;
+            let content_start = i;
             while i + 1 < len && !(bytes[i] == b']' && bytes[i + 1] == b']') {
                 i += 1;
             }
             if i + 1 < len {
-                let link_raw = &body[start..i];
-                let link = link_raw.split('|').next().unwrap_or(link_raw);
+                let link_raw = &body[content_start..i];
+                let (reference_raw, display_raw) = match link_raw.split_once('|') {
+                    Some((reference, display)) => (reference, display),
+                    None => (link_raw, link_raw),
+                };
                 // In a table cell the alias separator is written `\|`.
-                let link = link.strip_suffix('\\').unwrap_or(link);
-                let link = link.split('#').next().unwrap_or(link);
-                let link = link.split('^').next().unwrap_or(link);
-                links.push(link.trim().to_lowercase());
+                let reference_raw = reference_raw.strip_suffix('\\').unwrap_or(reference_raw);
+                let target = reference_raw
+                    .split('#')
+                    .next()
+                    .unwrap_or(reference_raw)
+                    .split('^')
+                    .next()
+                    .unwrap_or(reference_raw)
+                    .trim()
+                    .to_lowercase();
+                let display = display_raw.trim();
+                let display = if display.is_empty() {
+                    reference_raw.trim()
+                } else {
+                    display
+                };
+                links.push(WikiLinkOccurrence {
+                    target,
+                    display: display.to_string(),
+                    start: link_start,
+                    end: i + 2,
+                });
                 i += 2;
             }
         } else {
@@ -1419,20 +1470,27 @@ fn extract_wiki_links(body: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod graph_link_tests {
-    use super::extract_wiki_links;
+    use super::extract_wiki_link_occurrences;
+
+    fn targets(body: &str) -> Vec<String> {
+        extract_wiki_link_occurrences(body)
+            .into_iter()
+            .map(|occurrence| occurrence.target)
+            .collect()
+    }
 
     #[test]
     fn aliased_links_in_a_table_cell_are_found() {
         let body =
             "| a |\n| --- |\n| [[Home\\|start]] and [[Other]] and [[Deep/Note#part\\|x]] |\n";
-        assert_eq!(extract_wiki_links(body), ["home", "other", "deep/note"]);
-        assert_eq!(extract_wiki_links("[[Home|start]]"), ["home"]);
+        assert_eq!(targets(body), ["home", "other", "deep/note"]);
+        assert_eq!(targets("[[Home|start]]"), ["home"]);
     }
 }
 
-fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> {
+fn scan_vault_notes(vault_path: &str) -> Result<Vec<ScannedNote>, String> {
     use rayon::prelude::*;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     let vault = std::path::Path::new(vault_path);
     let hn_dir = operations::helixnotes_dir(vault_path);
@@ -1469,17 +1527,19 @@ fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> 
         })
         .collect();
     let mut seen_paths: HashSet<String> = HashSet::new();
-    let paths: Vec<&PathBuf> = candidates
-        .iter()
+    let paths: Vec<(PathBuf, String)> = candidates
+        .into_iter()
         .zip(canonical)
-        .filter_map(|(path, canonical)| seen_paths.insert(canonical).then_some(path))
+        .filter_map(|(path, canonical)| {
+            seen_paths
+                .insert(canonical.clone())
+                .then_some((path, canonical))
+        })
         .collect();
 
-    // Read each note once, in parallel, and keep only its title and links so note bodies
-    // never accumulate in memory.
-    let scanned: Vec<(String, Vec<String>)> = paths
+    let scanned: Vec<ScannedNote> = paths
         .par_iter()
-        .map(|path| {
+        .map(|(path, canonical_path)| {
             let raw = std::fs::read_to_string(path).unwrap_or_default();
             // Fast title extraction: scan for "title: " line in frontmatter without full YAML parse
             let title = extract_title_fast(&raw).unwrap_or_else(|| {
@@ -1488,27 +1548,60 @@ fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> 
                     .to_string_lossy()
                     .to_string()
             });
-            (title, extract_wiki_links(&raw))
+            ScannedNote {
+                path: path.to_string_lossy().to_string(),
+                canonical_path: canonical_path.clone(),
+                title,
+                links: extract_wiki_link_occurrences(&raw),
+            }
         })
         .collect();
 
+    Ok(scanned)
+}
+
+fn resolve_link_targets(
+    link: &str,
+    title_to_idxs: &std::collections::HashMap<String, Vec<usize>>,
+    relpath_to_idx: &std::collections::HashMap<String, usize>,
+) -> Vec<usize> {
+    if let Some(&target_idx) = relpath_to_idx.get(link) {
+        return vec![target_idx];
+    }
+    if let Some(targets) = title_to_idxs.get(link) {
+        return targets.clone();
+    }
+    if link.contains('/') {
+        if let Some(seg) = link.rsplit('/').next() {
+            if let Some(targets) = title_to_idxs.get(seg) {
+                return targets.clone();
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> {
+    use std::collections::HashMap;
+
+    let vault = std::path::Path::new(vault_path);
+    let notes = scan_vault_notes(vault_path)?;
+
     // Pass 1: collect ALL notes as nodes (no title deduplication - every note must appear)
-    let mut graph_nodes = Vec::with_capacity(paths.len());
+    let mut graph_nodes = Vec::with_capacity(notes.len());
     // title → list of node indices (one title can map to multiple notes in different folders)
     let mut title_to_idxs: HashMap<String, Vec<usize>> = HashMap::new();
     // vault-relative path without extension → idx (for [[subfolder/note]] style links)
     let mut relpath_to_idx: HashMap<String, usize> = HashMap::new();
-    let mut links_by_source: Vec<Vec<String>> = Vec::with_capacity(paths.len());
 
-    for (path, (title, links)) in paths.iter().zip(scanned) {
-        let idx = graph_nodes.len();
+    for (idx, note) in notes.iter().enumerate() {
         title_to_idxs
-            .entry(title.to_lowercase())
+            .entry(note.title.to_lowercase())
             .or_default()
             .push(idx);
 
         // Also index by vault-relative path without extension (e.g. "subfolder/note name")
-        if let Ok(rel) = path.strip_prefix(vault) {
+        if let Ok(rel) = Path::new(&note.path).strip_prefix(vault) {
             let rel_no_ext = rel.with_extension("");
             // Normalize Windows backslashes so [[folder/note]] links resolve cross-platform.
             let rel_lower = rel_no_ext
@@ -1519,10 +1612,9 @@ fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> 
         }
 
         graph_nodes.push(crate::types::GraphNode {
-            title,
-            path: path.to_string_lossy().to_string(),
+            title: note.title.clone(),
+            path: note.path.clone(),
         });
-        links_by_source.push(links);
     }
 
     // Pass 2: resolve wiki-links to edges
@@ -1554,25 +1646,10 @@ fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> 
         }
     };
 
-    for (source_idx, links) in links_by_source.iter().enumerate() {
-        for link in links {
-            // 1. Try vault-relative path match (e.g. "arkhost/note name")
-            if let Some(&target_idx) = relpath_to_idx.get(link) {
+    for (source_idx, note) in notes.iter().enumerate() {
+        for link in &note.links {
+            for target_idx in resolve_link_targets(&link.target, &title_to_idxs, &relpath_to_idx) {
                 add_edge(&mut edges, &mut edge_map, source_idx, target_idx);
-            } else if let Some(targets) = title_to_idxs.get(link) {
-                // 2. Title match - connect to all notes with this title
-                for &target_idx in targets {
-                    add_edge(&mut edges, &mut edge_map, source_idx, target_idx);
-                }
-            } else if link.contains('/') {
-                // 3. Path-based ref: try last segment as title fallback
-                if let Some(seg) = link.rsplit('/').next() {
-                    if let Some(targets) = title_to_idxs.get(seg) {
-                        for &target_idx in targets {
-                            add_edge(&mut edges, &mut edge_map, source_idx, target_idx);
-                        }
-                    }
-                }
             }
         }
     }
@@ -1581,6 +1658,263 @@ fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> 
         nodes: graph_nodes,
         edges,
     })
+}
+
+struct PendingMention {
+    line: usize,
+    before: String,
+    link_text: String,
+    after: String,
+}
+
+fn frontmatter_end(body: &str) -> usize {
+    let trimmed = body.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let offset = body.len() - trimmed.len();
+    if !trimmed.starts_with("---") {
+        return 0;
+    }
+    let after_open = &trimmed[3..];
+    let Some(end) = after_open.find("\n---") else {
+        return 0;
+    };
+    let mut end = offset + 3 + end + 4;
+    while end < body.len() && body.as_bytes()[end] != b'\n' {
+        end += 1;
+    }
+    if end < body.len() {
+        end += 1;
+    }
+    end
+}
+
+fn fenced_code_ranges(body: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut fence_start: Option<usize> = None;
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            match fence_start {
+                Some(start) => {
+                    ranges.push((start, offset + line.len()));
+                    fence_start = None;
+                }
+                None => fence_start = Some(offset),
+            }
+        }
+        offset += line.len();
+    }
+    if let Some(start) = fence_start {
+        ranges.push((start, body.len()));
+    }
+    ranges
+}
+
+fn in_inline_code(body: &str, offset: usize) -> bool {
+    let line_start = body[..offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    body[line_start..offset].matches('`').count() % 2 == 1
+}
+
+fn clip_context(mut before: String, mut after: String, max_chars: usize) -> (String, String) {
+    let before_chars = before.chars().count();
+    let after_chars = after.chars().count();
+    let total = before_chars + after_chars;
+    if total <= max_chars {
+        return (before, after);
+    }
+    let excess = total - max_chars;
+    let mut trim_before = (excess / 2).min(before_chars.saturating_sub(60));
+    let mut trim_after = (excess - trim_before).min(after_chars.saturating_sub(60));
+    let remaining = excess - trim_before - trim_after;
+    if remaining > 0 {
+        let extra_before =
+            remaining.min(before_chars.saturating_sub(60).saturating_sub(trim_before));
+        trim_before += extra_before;
+        trim_after += (remaining - extra_before)
+            .min(after_chars.saturating_sub(60).saturating_sub(trim_after));
+    }
+    if trim_before > 0 {
+        before = before.chars().skip(trim_before).collect();
+    }
+    if trim_after > 0 {
+        after = after.chars().take(after_chars - trim_after).collect();
+    }
+    (before, after)
+}
+
+fn occurrence_is_in_body(body: &str, occurrence: &WikiLinkOccurrence) -> bool {
+    occurrence.start <= occurrence.end
+        && occurrence.end <= body.len()
+        && body.is_char_boundary(occurrence.start)
+        && body.is_char_boundary(occurrence.end)
+}
+
+fn build_backlink_mention(body: &str, occurrence: &WikiLinkOccurrence) -> PendingMention {
+    let line_start = body[..occurrence.start]
+        .rfind('\n')
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let line_end = body[occurrence.end..]
+        .find('\n')
+        .map(|i| occurrence.end + i)
+        .unwrap_or(body.len());
+    let line = body[..occurrence.start]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1;
+
+    let mut before = String::new();
+    if line_start > 0 {
+        let previous_end = line_start - 1;
+        let previous_start = body[..previous_end].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        before.push_str(&body[previous_start..previous_end]);
+        before.push('\n');
+    }
+    before.push_str(&body[line_start..occurrence.start]);
+
+    let mut after = String::new();
+    after.push_str(&body[occurrence.end..line_end]);
+    if line_end < body.len() {
+        let next_start = line_end + 1;
+        let next_end = body[next_start..]
+            .find('\n')
+            .map(|i| next_start + i)
+            .unwrap_or(body.len());
+        after.push('\n');
+        after.push_str(&body[next_start..next_end]);
+    }
+
+    let (before, after) = clip_context(before, after, 400);
+    PendingMention {
+        line,
+        before,
+        link_text: occurrence.display.clone(),
+        after,
+    }
+}
+
+fn scan_backlinks(
+    vault_path: &str,
+    note_path: &str,
+) -> Result<crate::types::BacklinksData, String> {
+    use std::collections::HashMap;
+
+    let vault = Path::new(vault_path);
+    let vault_canonical = vault
+        .canonicalize()
+        .map_err(|error| format!("Vault not found: {error}"))?;
+    let requested = Path::new(note_path);
+    let requested = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        vault.join(requested)
+    };
+    let target_canonical = requested
+        .canonicalize()
+        .map_err(|error| format!("Note not found: {error}"))?;
+    if !target_canonical.starts_with(&vault_canonical) {
+        return Err("Note is outside the active vault".to_string());
+    }
+    let target_canonical = target_canonical.to_string_lossy().to_string();
+
+    let notes = scan_vault_notes(vault_path)?;
+    let mut title_to_idxs: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut relpath_to_idx: HashMap<String, usize> = HashMap::new();
+    let mut target_idx = None;
+
+    for (idx, note) in notes.iter().enumerate() {
+        title_to_idxs
+            .entry(note.title.to_lowercase())
+            .or_default()
+            .push(idx);
+        if let Ok(rel) = Path::new(&note.path).strip_prefix(vault) {
+            let rel_lower = rel
+                .with_extension("")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            relpath_to_idx.entry(rel_lower).or_insert(idx);
+        }
+        if note.canonical_path == target_canonical {
+            target_idx = Some(idx);
+        }
+    }
+    let target_idx =
+        target_idx.ok_or_else(|| "Note is not part of the active vault".to_string())?;
+
+    let mut result = Vec::new();
+    for (source_idx, note) in notes.iter().enumerate() {
+        if source_idx == target_idx {
+            continue;
+        }
+        let body = std::fs::read_to_string(&note.path).unwrap_or_default();
+        let frontmatter_end = frontmatter_end(&body);
+        let code_ranges = fenced_code_ranges(&body);
+        let mut pending = Vec::new();
+
+        for occurrence in &note.links {
+            if !occurrence_is_in_body(&body, occurrence) {
+                continue;
+            }
+            if occurrence.start < frontmatter_end {
+                continue;
+            }
+            if code_ranges
+                .iter()
+                .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
+            {
+                continue;
+            }
+            if in_inline_code(&body, occurrence.start) {
+                continue;
+            }
+            if !resolve_link_targets(&occurrence.target, &title_to_idxs, &relpath_to_idx)
+                .contains(&target_idx)
+            {
+                continue;
+            }
+            pending.push(build_backlink_mention(&body, occurrence));
+        }
+
+        pending.sort_by_key(|mention| mention.line);
+        pending.dedup_by_key(|mention| mention.line);
+        if pending.is_empty() {
+            continue;
+        }
+
+        let mut occurrences: HashMap<String, usize> = HashMap::new();
+        let mentions = pending
+            .into_iter()
+            .map(|pending| {
+                let next = occurrences.entry(pending.link_text.clone()).or_insert(0);
+                let occurrence = *next;
+                *next += 1;
+                crate::types::BacklinkMention {
+                    line: pending.line,
+                    before: pending.before,
+                    link_text: pending.link_text,
+                    after: pending.after,
+                    occurrence,
+                }
+            })
+            .collect();
+
+        result.push(crate::types::BacklinkNote {
+            source_path: note.path.clone(),
+            source_title: note.title.clone(),
+            mentions,
+        });
+    }
+
+    result.sort_by(|left, right| {
+        left.source_title
+            .to_lowercase()
+            .cmp(&right.source_title.to_lowercase())
+            .then_with(|| left.source_path.cmp(&right.source_path))
+    });
+
+    Ok(crate::types::BacklinksData { notes: result })
 }
 
 /// Fast title extraction from frontmatter without full YAML parsing.
@@ -1827,6 +2161,136 @@ mod graph_scan_tests {
                 "A.md|Alpha>other/Twin.md|Twin:false",
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod backlink_scan_tests {
+    use super::{occurrence_is_in_body, scan_backlinks, WikiLinkOccurrence};
+    use std::fs;
+
+    fn write(path: &std::path::Path, text: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn backlinks_resolve_alias_heading_path_table_and_occurrence() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        write(
+            &vault.join("folder/Target.md"),
+            "---\ntitle: Folder Target\n---\n",
+        );
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\n---\nBefore line\nSee [[Target|alias]] and [[folder/Target#Heading|folder alias]] here.\n| [[Target\\|cell]] |\nAfter line\n",
+        );
+        write(
+            &vault.join("Dup.md"),
+            "---\ntitle: Dup\n---\n[[Target|same]]\nmiddle\n[[Target|same]]\n",
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        let source = data
+            .notes
+            .iter()
+            .find(|n| n.source_title == "Source")
+            .unwrap();
+        assert_eq!(source.mentions.len(), 2);
+        assert_eq!(source.mentions[0].line, 5);
+        assert_eq!(source.mentions[0].link_text, "alias");
+        assert_eq!(source.mentions[0].occurrence, 0);
+        assert!(source.mentions[0].before.contains("Before line"));
+        assert!(source.mentions[0].after.contains("here."));
+        assert!(!source.mentions[0].before.ends_with("[["));
+        assert!(!source.mentions[0].after.starts_with("]]"));
+        assert_eq!(source.mentions[1].line, 6);
+        assert_eq!(source.mentions[1].link_text, "cell");
+
+        let dup = data.notes.iter().find(|n| n.source_title == "Dup").unwrap();
+        assert_eq!(
+            dup.mentions
+                .iter()
+                .map(|m| m.occurrence)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
+    }
+
+    #[test]
+    fn backlinks_skip_frontmatter_fenced_and_inline_code() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\nrelated: \"[[Target]]\"\n---\n```\n[[Target]]\n```\nInline `[[Target]]` here.\nVisible [[Target]] here.\n",
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(data.notes.len(), 1);
+        assert_eq!(data.notes[0].mentions.len(), 1);
+        assert_eq!(data.notes[0].mentions[0].line, 9);
+    }
+
+    #[test]
+    fn backlinks_collapse_duplicate_links_and_clip_context() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        let long_before = "x".repeat(500);
+        let long_after = "y".repeat(500);
+        write(
+            &vault.join("Source.md"),
+            &format!("---\ntitle: Source\n---\n{long_before} [[Target]] [[Target]] {long_after}\n"),
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        let mention = &data.notes[0].mentions[0];
+        assert_eq!(data.notes[0].mentions.len(), 1);
+        assert!(mention.before.len() + mention.after.len() <= 400);
+        assert_eq!(mention.link_text, "Target");
+    }
+
+    #[test]
+    fn stale_occurrence_offsets_are_rejected() {
+        let body = "abc";
+        let occurrence = |start, end| WikiLinkOccurrence {
+            target: "x".to_string(),
+            display: "x".to_string(),
+            start,
+            end,
+        };
+        assert!(occurrence_is_in_body(body, &occurrence(0, 3)));
+        assert!(!occurrence_is_in_body(body, &occurrence(4, 5)));
+        assert!(!occurrence_is_in_body(body, &occurrence(3, 1)));
+    }
+
+    #[test]
+    fn backlinks_reject_note_outside_vault() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        let outside = parent.path().join("outside.md");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        write(&outside, "---\ntitle: Outside\n---\n");
+
+        assert!(scan_backlinks(vault.to_str().unwrap(), outside.to_str().unwrap()).is_err());
     }
 }
 

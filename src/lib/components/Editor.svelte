@@ -37,9 +37,9 @@
 	import { readFile } from '@tauri-apps/plugin-fs';
 	import { openFile, openUrl, copyFileTo, copyImageToClipboard as copyImageToClipboardCmd, writeBytesTo, copyPngToClipboard, copyTextToClipboard } from '$lib/api';
 	import { save as saveDialog } from '@tauri-apps/plugin-dialog';
-	import { activeNote, activeNotePath, appConfig, editorDirty, sourceMode, livePreviewMode, focusMode, readOnly, quickAccessPaths, notes, navHistory, canGoBack, canGoForward, viewerNote, viewMode, notebooks, outlineWidth } from '$lib/stores/app';
+	import { activeNote, activeNotePath, appConfig, editorDirty, sourceMode, livePreviewMode, focusMode, readOnly, quickAccessPaths, notes, navHistory, canGoBack, canGoForward, viewerNote, viewMode, notebooks, outlineWidth, backlinksWidth } from '$lib/stores/app';
 	import { saveNote, importNote, createNote, saveImage, saveAttachment, readClipboardImage, readClipboardContents, addQuickAccess, removeQuickAccess, getQuickAccess, getNoteVersions, getNoteVersionContent, createVersion, aiAsk, getAllNoteTitles, readNote, renameNote, setToolbarLayout } from '$lib/api';
-	import type { NoteContent, VersionEntry, AiStreamEvent, NoteTitleEntry, TaskItem as TaskRecord, FileEvent, SearchTarget, ToolbarLayout } from '$lib/types';
+	import type { NoteContent, VersionEntry, AiStreamEvent, NoteTitleEntry, TaskItem as TaskRecord, FileEvent, SearchTarget, ToolbarLayout, BacklinkMention } from '$lib/types';
 	import { listen } from '@tauri-apps/api/event';
 	import { debounce } from '$lib/utils/debounce';
 	import { formatClockTime } from '$lib/utils/time';
@@ -81,6 +81,8 @@
 	import { htmlHasFormatting, looksLikeMarkdown } from '$lib/utils/markdown-paste';
 	import { assetSourceToMarkdown, assetUrlToLocalPath, encodeMarkdownPath, resolveFileReference, noteAssetRoot, isTrashedNote } from '$lib/utils/paths';
 	import GraphView from './GraphView.svelte';
+	import BacklinksPanel from './BacklinksPanel.svelte';
+	import { resizeBacklinksWidth, pickBacklinkMatch } from '$lib/utils/backlinks';
 	import TagSuggestInput from './TagSuggestInput.svelte';
 	import TagLabel from './TagLabel.svelte';
 	import ImageViewer from './ImageViewer.svelte';
@@ -89,6 +91,11 @@
 
 	const componentId = $props.id();
 	const outlinePanelId = `${componentId}-outline`;
+	const backlinksPanelId = `${componentId}-backlinks`;
+	let showBacklinks = $state(false);
+	let backlinksPanel = $state<BacklinksPanel>();
+	let backlinkRevealRequest = 0;
+	let backlinkRevealTimer: ReturnType<typeof setTimeout> | null = null;
 	let { onMoveToTrash, onOutlineChange, onShowTag }: {
 		onMoveToTrash?: (path: string) => Promise<boolean>;
 		onOutlineChange?: (open: boolean, panelId: string) => void;
@@ -283,10 +290,127 @@
 		searchTitleReveal = false;
 		searchTagsReveal = false;
 		searchRevealNotice = '';
+		clearBacklinkReveal();
 		source.highlight(null);
 		if (editor && !editor.isDestroyed) {
 			editor.view.dispatch(editor.state.tr.setMeta(targetRevealPluginKey, DecorationSet.empty));
 		}
+	}
+
+	function clearBacklinkReveal() {
+		if (backlinkRevealTimer) clearTimeout(backlinkRevealTimer);
+		backlinkRevealTimer = null;
+		source.highlight(null);
+		if (editor && !editor.isDestroyed) {
+			editor.view.dispatch(editor.state.tr.setMeta(targetRevealPluginKey, DecorationSet.empty));
+		}
+	}
+
+	function showBacklinkNotFound() {
+		searchRevealNotice = uiText('ui.backlink_not_found');
+		window.setTimeout(() => {
+			if (searchRevealNotice === uiText('ui.backlink_not_found')) searchRevealNotice = '';
+		}, 4000);
+	}
+
+	function toggleBacklinksPanel() {
+		if (showBacklinks) {
+			showBacklinks = false;
+			return;
+		}
+		showBacklinks = true;
+		tick().then(() => backlinksPanel?.refresh());
+	}
+
+	function closeBacklinks() {
+		showBacklinks = false;
+	}
+
+	function handleBacklinksResize(delta: number) {
+		$backlinksWidth = resizeBacklinksWidth($backlinksWidth, delta);
+	}
+
+	export function refreshBacklinks() {
+		backlinksPanel?.refresh();
+	}
+
+	function revealBacklinkText(mention: BacklinkMention): boolean {
+		if ($sourceMode) {
+			if (!source.view) return false;
+			const text = source.state.doc.toString();
+			const matches = findSourceMatches(text, mention.link_text, { matchCase: true, wholeWord: false });
+			if (!matches.length) {
+				showBacklinkNotFound();
+				return false;
+			}
+			const candidates = matches.map((match) => ({
+				...match,
+				beforeText: text.slice(Math.max(0, match.from - 80), match.from),
+				afterText: text.slice(match.to, Math.min(text.length, match.to + 80)),
+			}));
+			const match = pickBacklinkMatch(candidates, mention.before, mention.after, mention.occurrence)
+				?? candidates[mention.occurrence]
+				?? candidates[0];
+			source.highlight(match, true);
+			if (backlinkRevealTimer) clearTimeout(backlinkRevealTimer);
+			backlinkRevealTimer = setTimeout(() => {
+				source.highlight(null);
+				backlinkRevealTimer = null;
+			}, 2000);
+			return true;
+		}
+		const currentEditor = editor;
+		if (!currentEditor || currentEditor.isDestroyed) return false;
+		const view = currentEditor.view;
+		const matches = findDocumentMatches(view.state.doc, mention.link_text, { matchCase: true, wholeWord: false });
+		if (!matches.length) {
+			showBacklinkNotFound();
+			return false;
+		}
+		const candidates = matches.map((match) => ({
+			...match,
+			beforeText: view.state.doc.textBetween(Math.max(0, match.from - 80), match.from, '\n'),
+			afterText: view.state.doc.textBetween(Math.min(view.state.doc.content.size, match.to), Math.min(view.state.doc.content.size, match.to + 80), '\n'),
+		}));
+		const match = pickBacklinkMatch(candidates, mention.before, mention.after, mention.occurrence)
+			?? candidates[mention.occurrence]
+			?? candidates[0];
+		const decorations = DecorationSet.create(view.state.doc, [
+			Decoration.inline(match.from, match.to, { class: 'backlinks-target-reveal' }),
+		]);
+		view.dispatch(view.state.tr.setMeta(targetRevealPluginKey, decorations));
+		const element = view.dom.querySelector<HTMLElement>('.backlinks-target-reveal');
+		element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		if (backlinkRevealTimer) clearTimeout(backlinkRevealTimer);
+		backlinkRevealTimer = setTimeout(() => {
+			if (editor && !editor.isDestroyed) {
+				editor.view.dispatch(editor.state.tr.setMeta(targetRevealPluginKey, DecorationSet.empty));
+			}
+			backlinkRevealTimer = null;
+		}, 2000);
+		return true;
+	}
+
+	function scheduleBacklinkReveal(path: string, mention: BacklinkMention, request: number, attempts = 0) {
+		tick().then(() => requestAnimationFrame(() => {
+			if (request !== backlinkRevealRequest || path !== loadedPath || path !== $activeNotePath) {
+				if (attempts < 5) {
+					setTimeout(() => scheduleBacklinkReveal(path, mention, request, attempts + 1), 50);
+				}
+				return;
+			}
+			revealBacklinkText(mention);
+		}));
+	}
+
+	async function navigateToBacklink(path: string, title: string, mention?: BacklinkMention) {
+		if (!mention) {
+			await navigateToWikiLink(path, title);
+			return;
+		}
+		const request = ++backlinkRevealRequest;
+		await navigateToWikiLink(path, title);
+		scheduleBacklinkReveal(path, mention, request);
 	}
 
 	export async function revealSearchTarget(target: SearchTarget | null, canReveal: () => boolean) {
@@ -8264,6 +8388,22 @@
 						<line x1="4" y1="6" x2="20" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="8" y1="18" x2="20" y2="18"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/>
 					</svg>
 				</button>
+				{#if !isMobile}
+					<button
+						class="icon-btn"
+						class:active={showBacklinks && !showHistory}
+						onclick={toggleBacklinksPanel}
+						title={$ui('ui.backlinks')}
+						aria-label={$ui('ui.backlinks')}
+						aria-expanded={showBacklinks && !showHistory}
+						aria-controls={backlinksPanelId}
+					>
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 5" />
+							<path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19" />
+						</svg>
+					</button>
+				{/if}
 				<button
 					class="icon-btn"
 					class:active={showHistory}
@@ -8548,6 +8688,24 @@
 						</ul>
 					{/if}
 				</nav>
+			{/if}
+			{#if showBacklinks && !showHistory && $activeNote && !isMobile}
+				<ResizeHandle
+					onResize={handleBacklinksResize}
+					label={$ui('ui.resize_backlinks')}
+					value={$backlinksWidth}
+					min={240}
+					max={600}
+					controls={backlinksPanelId}
+				/>
+				<BacklinksPanel
+					bind:this={backlinksPanel}
+					vaultPath={$appConfig?.active_vault ?? ''}
+					notePath={$activeNotePath ?? ''}
+					width={$backlinksWidth}
+					onclose={closeBacklinks}
+					onnavigate={navigateToBacklink}
+				/>
 			{/if}
 			{#if showInfo && $activeNote && !showHistory}
 				<div class="info-panel">
@@ -10486,6 +10644,11 @@
 	}
 	:global(.note-search-active) {
 		background: rgba(255, 150, 0, 0.6);
+	}
+	:global(.backlinks-target-reveal) {
+		background: var(--accent-light);
+		outline: 1px solid var(--accent);
+		border-radius: 2px;
 	}
 
 	.editor-body-row {

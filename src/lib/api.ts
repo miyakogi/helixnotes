@@ -24,6 +24,7 @@ import type {
   StartupView,
   ToolbarLayout,
   PendingOpenFile,
+  BacklinksData,
 } from "./types";
 
 // Activation returns the committed configuration in the same IPC response. A second
@@ -253,6 +254,10 @@ export async function getNoteSwitcherTitles(
 
 export async function getGraphData(vaultPath: string): Promise<{ nodes: { title: string; path: string }[]; edges: { source: number; target: number; bidirectional: boolean }[] }> {
   return invoke("get_graph_data", { vaultPath });
+}
+
+export async function getBacklinks(vaultPath: string, notePath: string): Promise<BacklinksData> {
+  return invoke("get_backlinks", { vaultPath, notePath });
 }
 
 export async function searchNotes(

@@ -24,6 +24,7 @@
 		sidebarWidth,
 		notelistWidth,
 		outlineWidth,
+		backlinksWidth,
 		sidebarCollapsed,
 		notelistCollapsed,
 		collapsedNotebooks,
@@ -385,6 +386,7 @@
 	async function handlePathsMoved(oldPath: string, newPath: string) {
 		if (!ownerIsCurrent()) return;
 		navHistory.remap(oldPath, newPath);
+		editor?.refreshBacklinks();
 		const path = $activeNotePath;
 		if (!path || (path !== oldPath && !path.startsWith(oldPath + '/') && !path.startsWith(oldPath + '\\'))) return;
 		const migrated = newPath + path.slice(oldPath.length);
@@ -399,6 +401,7 @@
 		$activeNote = content;
 		$activeNotePath = migrated;
 		editor?.loadNote(migrated, content.content);
+		editor?.refreshBacklinks();
 	}
 
 	$effect(() => {
@@ -512,6 +515,7 @@
 			sidebar_width: $sidebarWidth,
 			notelist_width: $notelistWidth,
 			outline_width: $outlineWidth,
+			backlinks_width: $backlinksWidth,
 			sidebar_collapsed: $sidebarCollapsed,
 			notelist_collapsed: $notelistCollapsed,
 			collapsed_notebooks: $collapsedNotebooks,
@@ -1036,6 +1040,7 @@
 		$sidebarCollapsed;
 		$notelistCollapsed;
 		$outlineWidth;
+		$backlinksWidth;
 		persistState();
 	});
 
@@ -1184,6 +1189,9 @@
 			$notelistWidth = state.notelist_width;
 			if (typeof state.outline_width === 'number' && Number.isFinite(state.outline_width)) {
 				$outlineWidth = Math.max(160, Math.min(500, state.outline_width));
+			}
+			if (typeof state.backlinks_width === 'number' && Number.isFinite(state.backlinks_width)) {
+				$backlinksWidth = Math.max(240, Math.min(600, state.backlinks_width));
 			}
 			$sidebarCollapsed = state.sidebar_collapsed;
 			$notelistCollapsed = state.notelist_collapsed ?? false;

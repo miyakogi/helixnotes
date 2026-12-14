@@ -222,6 +222,7 @@ pub fn run() {
             commands::get_all_note_titles,
             commands::get_note_switcher_titles,
             commands::get_graph_data,
+            commands::get_backlinks,
             commands::get_tasks,
             commands::set_task_done,
             commands::set_task_priority,

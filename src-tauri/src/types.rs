@@ -323,6 +323,10 @@ fn default_outline_width() -> f64 {
     220.0
 }
 
+fn default_backlinks_width() -> f64 {
+    300.0
+}
+
 fn default_pdf_height() -> u32 {
     600
 }
@@ -449,6 +453,8 @@ pub struct VaultState {
     pub notelist_width: f64,
     #[serde(default = "default_outline_width")]
     pub outline_width: f64,
+    #[serde(default = "default_backlinks_width")]
+    pub backlinks_width: f64,
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub notelist_collapsed: bool,
@@ -485,6 +491,7 @@ impl Default for VaultState {
             sidebar_width: 220.0,
             notelist_width: 280.0,
             outline_width: default_outline_width(),
+            backlinks_width: default_backlinks_width(),
             sidebar_collapsed: false,
             notelist_collapsed: false,
             collapsed_notebooks: Vec::new(),
@@ -625,6 +632,27 @@ pub struct GraphEdge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BacklinksData {
+    pub notes: Vec<BacklinkNote>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BacklinkNote {
+    pub source_path: String,
+    pub source_title: String,
+    pub mentions: Vec<BacklinkMention>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BacklinkMention {
+    pub line: usize,
+    pub before: String,
+    pub link_text: String,
+    pub after: String,
+    pub occurrence: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskItem {
     pub note_path: String,
     pub note_title: String,
@@ -743,5 +771,14 @@ mod startup_view_tests {
         let parsed: super::CustomThemeColors = serde_json::from_value(with_colors.clone()).unwrap();
         assert_eq!(parsed.bold_color.as_deref(), Some("#c34043"));
         assert_eq!(serde_json::to_value(&parsed).unwrap(), with_colors);
+    }
+
+    #[test]
+    fn vault_state_defaults_and_missing_backlinks_width() {
+        assert_eq!(super::VaultState::default().backlinks_width, 300.0);
+        let mut value = serde_json::to_value(super::VaultState::default()).unwrap();
+        value.as_object_mut().unwrap().remove("backlinks_width");
+        let parsed: super::VaultState = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.backlinks_width, 300.0);
     }
 }

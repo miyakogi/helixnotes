@@ -1219,5 +1219,17 @@
   "mcp.failed": "MCP: {error}",
   "mcp.confirmWrite": "Mag je MCP-client notities in ‘{vault}’ bewerken? Hij kan tekst, titels, tags en vastzetten wijzigen. Normaal opslaan en versiegeschiedenis worden gebruikt; niet-opgeslagen concepten blokkeren wijzigingen. Ga alleen verder als je deze client vertrouwt.",
   "mcp.applying": "MCP-wijziging toepassen…",
-  "mcp.chooseVault": "Kluis kiezen"
+  "mcp.chooseVault": "Kluis kiezen",
+  "ui.backlinks": "Backlinks",
+  "ui.close_backlinks": "Close backlinks",
+  "ui.resize_backlinks": "Resize backlinks",
+  "ui.no_backlinks": "No backlinks yet.",
+  "ui.backlinks_loading": "Loading backlinks...",
+  "ui.backlinks_failed": "Could not load backlinks: {error}",
+  "ui.backlinks_more": "Show {value0} more",
+  "ui.backlinks_show_more": "Show more",
+  "ui.backlinks_show_less": "Show less",
+  "ui.backlinks_line": "Line {value0}",
+  "ui.backlink_not_found": "Could not locate the linked text in the rendered note.",
+  "ui.backlinks_open_source": "Open source note"
 }
