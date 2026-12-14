@@ -1033,6 +1033,39 @@
 		return { x, y };
 	}
 
+	// Mobile: the WebView is edge-to-edge, so keep the menu between the system bars and let it
+	// scroll when it is taller than that. Runs again when a submenu changes its size. (#301)
+	function fitMobileMenu(node: HTMLElement) {
+		if (!isMobile) return;
+		const margin = 8;
+		const place = () => {
+			if (!contextMenu) return;
+			const probe = document.createElement('div');
+			probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+			document.body.append(probe);
+			const insets = getComputedStyle(probe);
+			const top = parseFloat(insets.paddingTop) + margin;
+			const left = parseFloat(insets.paddingLeft) + margin;
+			const bottom = window.innerHeight - parseFloat(insets.paddingBottom) - margin;
+			const right = window.innerWidth - parseFloat(insets.paddingRight) - margin;
+			probe.remove();
+			node.style.maxHeight = `${bottom - top}px`;
+			const rect = node.getBoundingClientRect();
+			contextMenu.x = Math.max(left, Math.min(contextMenu.x, right - rect.width));
+			contextMenu.y = Math.max(top, Math.min(contextMenu.y, bottom - rect.height));
+		};
+		place();
+		const observer = new ResizeObserver(place);
+		observer.observe(node);
+		window.addEventListener('resize', place);
+		return {
+			destroy() {
+				observer.disconnect();
+				window.removeEventListener('resize', place);
+			},
+		};
+	}
+
 	function onContextMenu(e: MouseEvent, note: NoteEntry) {
 		e.preventDefault();
 		const { x, y } = clampMenu(e.clientX, e.clientY);
@@ -1645,7 +1678,7 @@
 </div>
 
 {#if contextMenu}
-	<div class="context-menu" class:mobile={isMobile} style="left: {contextMenu.x}px; top: {contextMenu.y}px" role="group" aria-label={$ui("ui.note_actions")}>
+	<div class="context-menu" class:mobile={isMobile} style="left: {contextMenu.x}px; top: {contextMenu.y}px" role="group" aria-label={$ui("ui.note_actions")} use:fitMobileMenu>
 		{#if selectedPaths.size > 1 && selectedPaths.has(contextMenu.note.path)}
 			<!-- Batch context menu -->
 			{#if $viewMode === 'trash'}
