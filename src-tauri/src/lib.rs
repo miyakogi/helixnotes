@@ -309,6 +309,7 @@ pub fn run() {
                         .header("Content-Type", image.content_type)
                         .header("Access-Control-Allow-Origin", "*")
                         .header("X-Content-Type-Options", "nosniff")
+                        .header("Content-Security-Policy", image_proxy::DOCUMENT_POLICY)
                         .body(image.body),
                     Err(error) => {
                         log::warn!("Blocked external image request: {}", error.message());
