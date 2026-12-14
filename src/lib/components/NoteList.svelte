@@ -1051,6 +1051,8 @@
 
 	function getNotebookPath(note: NoteEntry): string {
 		if ($viewMode === 'notebook') return '';
+		// Trashed notes live in .helixnotes/trash, which is not a notebook.
+		if ($viewMode === 'trash') return $ui("ui.trash");
 		const parts = note.relative_path.replace(/\.md$/, '').split('/');
 		return parts.length > 1 ? parts.slice(0, -1).join('/') : '';
 	}
