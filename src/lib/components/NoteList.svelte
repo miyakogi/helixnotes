@@ -1229,6 +1229,8 @@
 }} />
 
 <div class="note-list" class:mobile={isMobile}>
+	<!-- On mobile the app header already names the view, and Tasks has no list actions, so this row would only repeat the title. -->
+	{#if !(isMobile && $viewMode === 'tasks')}
 	<div class="list-header">
 		<span class="list-title">
 			{#if $viewMode === 'tag' && $activeTag}
@@ -1278,6 +1280,7 @@
 			{/if}
 		</div>
 	</div>
+	{/if}
 
 	{#if selectedPaths.size > 0}
 		<div class="selection-bar">
