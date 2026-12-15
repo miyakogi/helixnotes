@@ -8,7 +8,7 @@ import markdownItSup from 'markdown-it-sup';
 import markdownItSub from 'markdown-it-sub';
 import { IMG_GRID_CLOSER, parseImgGridHeader, splitTrailingCloser } from './imageGrid.ts';
 
-interface WikiTitle { path: string; title: string }
+export interface WikiTitle { path: string; title: string }
 export interface MarkdownEnvironment { wikiLinkTitles?: readonly WikiTitle[] }
 type WikiIndex = { paths: Map<string, string>; titles: Map<string, { path: string; depth: number }> };
 // One index per titles array: callers replace the array, never mutate it, when a title changes.
@@ -91,6 +91,32 @@ function installMath(md: MarkdownIt) {
     `<span${renderer.renderAttrs(tokens[index])}></span>`;
 }
 
+function wikiIndex(notes: readonly WikiTitle[]): WikiIndex {
+  let index = wikiIndexes.get(notes);
+  if (!index) {
+    index = { paths: new Map(), titles: new Map() };
+    for (const note of notes) {
+      if (!index.paths.has(note.path)) index.paths.set(note.path, note.path);
+      const title = note.title.toLowerCase();
+      let depth = 0;
+      for (let i = 0; i < note.path.length; i++) if (note.path[i] === '/') depth++;
+      const previous = index.titles.get(title);
+      if (!previous || depth < previous.depth) index.titles.set(title, { path: note.path, depth });
+    }
+    wikiIndexes.set(notes, index);
+  }
+  return index;
+}
+
+/** Resolve a wiki-link reference to a vault-relative path (empty when missing). */
+export function resolveWikiLinkPath(reference: string, notes: readonly WikiTitle[]): string {
+  const index = wikiIndex(notes);
+  const title = reference.replace(/#.*$/, '').replace(/\^.*$/, '').trim();
+  const basename = title.includes('/') ? title.slice(title.lastIndexOf('/') + 1) : title;
+  return (title.includes('/') ? index.paths.get(title + '.md') : undefined)
+    ?? index.titles.get(basename.toLowerCase())?.path ?? '';
+}
+
 function wikiLink(state: StateInline, silent: boolean): boolean {
   const notes: readonly WikiTitle[] | undefined = state.env.wikiLinkTitles;
   if (!notes || state.src.slice(state.pos, state.pos + 2) !== '[[') return false;
@@ -99,26 +125,10 @@ function wikiLink(state: StateInline, silent: boolean): boolean {
   const raw = state.src.slice(state.pos + 2, end);
   if (!raw || raw.includes(']')) return false;
   if (!silent) {
-    let index = wikiIndexes.get(notes);
-    if (!index) {
-      index = { paths: new Map(), titles: new Map() };
-      for (const note of notes) {
-        if (!index.paths.has(note.path)) index.paths.set(note.path, note.path);
-        const title = note.title.toLowerCase();
-        let depth = 0;
-        for (let i = 0; i < note.path.length; i++) if (note.path[i] === '/') depth++;
-        const previous = index.titles.get(title);
-        if (!previous || depth < previous.depth) index.titles.set(title, { path: note.path, depth });
-      }
-      wikiIndexes.set(notes, index);
-    }
     const pipe = raw.indexOf('|');
     const reference = (pipe < 0 ? raw : raw.slice(0, pipe)).trim();
     const display = (pipe < 0 ? reference : raw.slice(pipe + 1)).trim();
-    const title = reference.replace(/#.*$/, '').replace(/\^.*$/, '').trim();
-    const basename = title.includes('/') ? title.slice(title.lastIndexOf('/') + 1) : title;
-    const path = (title.includes('/') ? index.paths.get(title + '.md') : undefined)
-      ?? index.titles.get(basename.toLowerCase())?.path ?? '';
+    const path = resolveWikiLinkPath(reference, notes);
     const token = state.push('helix_wiki', 'span', 0);
     token.attrSet('data-wiki-link', '');
     token.attrSet('data-path', path);

@@ -71,6 +71,7 @@
 	import { restoreTitleHeading, stripTitleHeading, type HiddenTitleHeading } from '$lib/editor/titleVisibility';
 	import { documentHeadings, sourceHeadings, activeHeadingIndex, mapDocumentHeadings, mapSourceHeadings, type OutlineHeading } from '$lib/editor/outline';
 	import { createEditorMarkdownParser } from '$lib/editor/markdownParser';
+	import { collectUnresolvedWikiLinkPaths } from '$lib/editor/wikiLinkPaths';
 	import { collectClipboardPayload, isEmptyPayload, needsNativeClipboard, withNativeClipboard, type ClipboardPastePayload } from '$lib/utils/clipboard-paste';
 	import { createSingleLineClipboardSerializer } from '$lib/utils/clipboard-copy';
 	import { externalNoteReferences } from '$lib/editor/externalNote';
@@ -3001,6 +3002,7 @@
 			} else {
 				wikiLinkTitlesCache = titles;
 			}
+			syncWikiLinkPaths();
 		}).catch((e) => {
 			console.error('Failed to load note titles:', e);
 		}).finally(() => {
@@ -3011,6 +3013,25 @@
 		});
 		wikiTitleRefresh = request;
 		return wikiTitleRefresh;
+	}
+
+	// The first markdown render can run before note titles arrive, leaving wiki
+	// links with an empty data-path (broken-link styling). Fill those paths once
+	// titles are available without touching already resolved links or the undo history.
+	function syncWikiLinkPaths() {
+		if (editorDisposed || !editor || editor.isDestroyed || $sourceMode) return;
+		const markType = editor.schema.marks.wikiLink;
+		if (!markType) return;
+		const updates = collectUnresolvedWikiLinkPaths(editor.state.doc, markType, wikiLinkTitlesCache);
+		if (!updates.length) return;
+		const tr = editor.state.tr;
+		for (const update of updates) {
+			tr.removeMark(update.from, update.to, update.previous)
+				.addMark(update.from, update.to, update.mark);
+		}
+		ignoreNextUpdate = true;
+		editor.view.dispatch(tr.setMeta('addToHistory', false));
+		ignoreNextUpdate = false;
 	}
 
 	function scheduleWikiTitleRefresh() {
@@ -3034,9 +3055,11 @@
 					const updated = wikiLinkTitlesCache.slice();
 					updated[index] = entry;
 					wikiLinkTitlesCache = updated;
+					syncWikiLinkPaths();
 				}
 			} else {
 				wikiLinkTitlesCache = [...wikiLinkTitlesCache, entry];
+				syncWikiLinkPaths();
 			}
 			if (wikiTitleRefresh) pendingWikiTitleChanges.set(path, entry);
 		} else if (event.event_type === 'remove') {
@@ -6115,6 +6138,7 @@
 		editorReady = true;
 		if (showOutline) updateOutline();
 		// Pre-load note titles for wiki-link autocomplete
+		syncWikiLinkPaths();
 		if ($appConfig?.enable_wiki_links) {
 			refreshWikiLinkTitles();
 		}
