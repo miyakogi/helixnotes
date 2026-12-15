@@ -98,8 +98,8 @@ export async function setScrollToChangeFontSize(enabled: boolean): Promise<void>
   return invoke("set_scroll_to_change_font_size", { enabled });
 }
 
-export async function setDiscreteWheelScrolling(enabled: boolean): Promise<void> {
-  return invoke("set_discrete_wheel_scrolling", { enabled });
+export async function setSmoothScrolling(enabled: boolean): Promise<void> {
+  return invoke("set_smooth_scrolling", { enabled });
 }
 
 export async function setTaskDueNotifications(enabled: boolean): Promise<void> {

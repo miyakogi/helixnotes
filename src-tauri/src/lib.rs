@@ -81,7 +81,21 @@ pub fn run() {
             {
                 queue_macos_traffic_light_fix(&webview.window());
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "linux")]
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let smooth_scrolling = webview
+                    .try_state::<AppState>()
+                    .and_then(|state| {
+                        state
+                            .config
+                            .lock()
+                            .ok()
+                            .map(|config| config.smooth_scrolling)
+                    })
+                    .unwrap_or(true);
+                commands::apply_smooth_scrolling(webview, smooth_scrolling);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             let _ = (webview, payload);
         })
         .setup(move |app| {
@@ -195,7 +209,7 @@ pub fn run() {
             commands::import_custom_themes,
             commands::set_font_size,
             commands::set_scroll_to_change_font_size,
-            commands::set_discrete_wheel_scrolling,
+            commands::set_smooth_scrolling,
             commands::set_task_due_notifications,
             commands::set_toolbar_layout,
             commands::set_font_family,

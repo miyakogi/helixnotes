@@ -754,19 +754,44 @@ pub fn set_scroll_to_change_font_size(
         .map_err(|e| e.to_string())
 }
 
+/// Toggle WebKitGTK's built-in animated smooth scrolling for one webview.
+/// Other platforms follow their system scrolling settings and have no toggle.
+#[cfg(target_os = "linux")]
+fn set_webkit_smooth_scrolling(platform: tauri::webview::PlatformWebview, enabled: bool) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+
+    if let Some(settings) = platform.inner().settings() {
+        settings.set_enable_smooth_scrolling(enabled);
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn apply_smooth_scrolling<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+    enabled: bool,
+) {
+    let _ = webview.with_webview(move |platform| set_webkit_smooth_scrolling(platform, enabled));
+}
+
 #[tauri::command]
-pub fn set_discrete_wheel_scrolling(
+pub fn set_smooth_scrolling(
     app: AppHandle,
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<(), String> {
     let mut config = state.config.lock().map_err(|e| e.to_string())?;
-    config.discrete_wheel_scrolling = enabled;
+    config.smooth_scrolling = enabled;
     save_app_config(&config)?;
     drop(config);
 
-    use tauri::Emitter;
-    app.emit("discrete-wheel-scrolling-changed", enabled)
+    #[cfg(target_os = "linux")]
+    for window in app.webview_windows().values() {
+        apply_smooth_scrolling(window.as_ref(), enabled);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (&app, enabled);
+
+    app.emit("smooth-scrolling-changed", enabled)
         .map_err(|e| e.to_string())
 }
 

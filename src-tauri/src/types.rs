@@ -193,8 +193,10 @@ pub struct AppConfig {
     pub preferred_font_size: Option<u32>,
     #[serde(default = "default_true")]
     pub scroll_to_change_font_size: bool,
-    #[serde(default)]
-    pub discrete_wheel_scrolling: bool,
+    /// Enable WebKitGTK's animated smooth scrolling for wheel events. On by
+    /// default to match upstream; turn off if wheel scrolling stutters.
+    #[serde(default = "default_true")]
+    pub smooth_scrolling: bool,
     #[serde(default)]
     pub task_due_notifications: bool,
     #[serde(default, deserialize_with = "lenient_option")]
@@ -385,7 +387,7 @@ impl Default for AppConfig {
             font_size: None,
             preferred_font_size: None,
             scroll_to_change_font_size: true,
-            discrete_wheel_scrolling: false,
+            smooth_scrolling: true,
             task_due_notifications: false,
             toolbar_layout: None,
             font_family: None,
@@ -761,18 +763,15 @@ mod startup_view_tests {
     }
 
     #[test]
-    fn discrete_wheel_scrolling_defaults_to_off_for_new_and_existing_configs() {
+    fn smooth_scrolling_defaults_to_on_for_new_and_existing_configs() {
         let config = AppConfig::default();
-        assert!(!config.discrete_wheel_scrolling);
+        assert!(config.smooth_scrolling);
 
         let mut value = serde_json::to_value(config).unwrap();
-        value
-            .as_object_mut()
-            .unwrap()
-            .remove("discrete_wheel_scrolling");
+        value.as_object_mut().unwrap().remove("smooth_scrolling");
         let config: AppConfig = serde_json::from_value(value).unwrap();
 
-        assert!(!config.discrete_wheel_scrolling);
+        assert!(config.smooth_scrolling);
     }
 
     #[test]

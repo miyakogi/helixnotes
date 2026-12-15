@@ -7,7 +7,7 @@
 	import { collectDueTaskNotifications, formatTaskDue } from '$lib/utils/task-filter';
 	import { darkThemes, isIOS, isMobile } from '$lib/platform';
 	import { getWheelFontSizeAction } from '$lib/utils/editor-zoom';
-	import { DiscreteWheelAccumulator, TouchpadWheelAccumulator, findWheelScroller, isHorizontalWheelGesture, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/discrete-scroll';
+	import { DiscreteWheelAccumulator, findWheelScroller, isHorizontalWheelGesture, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/mouse-wheel-scroll';
 	import { applyUiScale, defaultUiScale } from '$lib/ui-scale';
 	import { listen } from '@tauri-apps/api/event';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -23,10 +23,10 @@
 	let startupVaultError = $state('');
 	let fontSizeSaveTimer: ReturnType<typeof setTimeout> | null = null;
 	let removeEditorZoomShortcuts: (() => void) | null = null;
+	let removeMouseWheel: (() => void) | null = null;
 	let removeFontSizeListener: (() => void) | null = null;
 	let removeScrollFontSizeListener: (() => void) | null = null;
-	let removeDiscreteWheel: (() => void) | null = null;
-	let removeDiscreteWheelListener: (() => void) | null = null;
+	let removeSmoothScrollingListener: (() => void) | null = null;
 	let removeTaskDueNotifications: (() => void) | null = null;
 	let removeTaskDueNotificationsListener: (() => void) | null = null;
 	let startupRevealTimer: ReturnType<typeof setTimeout> | null = null;
@@ -188,21 +188,17 @@
 		return () => clearInterval(timer);
 	}
 
-	function installDiscreteWheelScrolling() {
+	// WebKit's pixel scrolling stutters for mouse wheels when its smooth
+	// scrolling is disabled, so only mouse notches are applied in fixed steps.
+	// Touchpad deltas (and smooth scrolling when left on) stay native.
+	function installMouseWheelScrolling() {
 		const accumulator = new DiscreteWheelAccumulator();
-		const touchAccumulator = new TouchpadWheelAccumulator();
-		let touchTimer: ReturnType<typeof setTimeout> | null = null;
-		let touchTarget: HTMLElement | null = null;
 		let discreteTarget: HTMLElement | null = null;
-		const flushTouchpad = () => {
-			touchTimer = null;
-			const amount = touchAccumulator.take();
-			if (amount !== 0 && touchTarget?.isConnected) touchTarget.scrollTop += amount;
-		};
 		const handleWheel = (event: WheelEvent) => {
-			if (!$appConfig?.discrete_wheel_scrolling) return;
+			if ($appConfig?.smooth_scrolling !== false) return;
 			// Ctrl/Cmd+wheel is editor text zoom (pinch included); let that handler keep it.
 			if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+			if (isTouchpadWheelDelta(event.deltaY, event.deltaMode)) return;
 			const target = event.target instanceof Element ? event.target : null;
 			if (!target || target.closest('canvas')) return;
 			if (isHorizontalWheelGesture(event.deltaX, event.deltaY)) return;
@@ -232,25 +228,6 @@
 			event.preventDefault();
 			event.stopPropagation();
 
-			if (isTouchpadWheelDelta(event.deltaY, event.deltaMode)) {
-				if (touchTarget && touchTarget !== scroller && touchAccumulator.pending !== 0) {
-					const amount = touchAccumulator.take();
-					if (touchTarget.isConnected) touchTarget.scrollTop += amount;
-					if (touchTimer) {
-						clearTimeout(touchTimer);
-						touchTimer = null;
-					}
-				}
-				touchTarget = scroller;
-				touchAccumulator.add(event.deltaY);
-				if (!touchTimer) touchTimer = setTimeout(flushTouchpad, 50);
-				return;
-			}
-
-			if (touchTimer) {
-				clearTimeout(touchTimer);
-				flushTouchpad();
-			}
 			if (scroller !== discreteTarget) {
 				accumulator.reset();
 				discreteTarget = scroller;
@@ -263,7 +240,6 @@
 
 		window.addEventListener('wheel', handleWheel, { passive: false, capture: true });
 		return () => {
-			if (touchTimer) clearTimeout(touchTimer);
 			window.removeEventListener('wheel', handleWheel, { capture: true });
 		};
 	}
@@ -308,8 +284,8 @@
 			removeScrollFontSizeListener = await listen<boolean>('scroll-to-change-font-size-changed', (event) => {
 				if ($appConfig) $appConfig.scroll_to_change_font_size = event.payload;
 			});
-			removeDiscreteWheelListener = await listen<boolean>('discrete-wheel-scrolling-changed', (event) => {
-				if ($appConfig) $appConfig.discrete_wheel_scrolling = event.payload;
+			removeSmoothScrollingListener = await listen<boolean>('smooth-scrolling-changed', (event) => {
+				if ($appConfig) $appConfig.smooth_scrolling = event.payload;
 			});
 			removeTaskDueNotificationsListener = await listen<boolean>('task-due-notifications-changed', (event) => {
 				if ($appConfig) $appConfig.task_due_notifications = event.payload;
@@ -400,7 +376,7 @@
 			if (uiScale !== 1) await applyUiScale(uiScale);
 			await revealStartupWindow();
 			removeEditorZoomShortcuts = installEditorZoomShortcuts();
-			removeDiscreteWheel = installDiscreteWheelScrolling();
+			removeMouseWheel = installMouseWheelScrolling();
 			removeTaskDueNotifications = installTaskDueNotifications();
 
 			// Auto-open last vault if available
@@ -448,11 +424,11 @@
 		pageDisposed = true;
 		removeMcp?.();
 		removeEditorZoomShortcuts?.();
-		removeDiscreteWheel?.();
+		removeMouseWheel?.();
 		removeTaskDueNotifications?.();
 		removeFontSizeListener?.();
 		removeScrollFontSizeListener?.();
-		removeDiscreteWheelListener?.();
+		removeSmoothScrollingListener?.();
 		removeTaskDueNotificationsListener?.();
 		if (fontSizeSaveTimer) clearTimeout(fontSizeSaveTimer);
 		if (startupRevealTimer) clearTimeout(startupRevealTimer);

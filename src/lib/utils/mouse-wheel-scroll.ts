@@ -1,7 +1,6 @@
-// Fixed-step wheel scrolling as an alternative to compositor pixel scrolling.
-// Mouse-wheel notches apply in 50px steps (about two editor lines). Small
-// pixel-mode deltas (touchpads) bypass the step grid and are flushed exactly
-// by the caller on a 50ms timer, which keeps touchpad motion smoother.
+// Fixed-step scrolling for mouse wheels when WebKit's smooth scrolling is off.
+// Wheel notches apply in 50px steps (about two editor lines). Small pixel-mode
+// deltas (touchpads) are left to the browser's native scrolling.
 export const DISCRETE_WHEEL_STEP_PX = 50;
 
 const LINE_PX = 34;
@@ -19,24 +18,6 @@ export function isTouchpadWheelDelta(deltaY: number, deltaMode: number): boolean
 /** Horizontal-dominant gestures stay native so sideways scrolling is not swallowed. */
 export function isHorizontalWheelGesture(deltaX: number, deltaY: number): boolean {
 	return Math.abs(deltaX) > Math.abs(deltaY);
-}
-
-export class TouchpadWheelAccumulator {
-	#pending = 0;
-
-	add(deltaPx: number): void {
-		this.#pending += deltaPx;
-	}
-
-	get pending(): number {
-		return this.#pending;
-	}
-
-	take(): number {
-		const pending = this.#pending;
-		this.#pending = 0;
-		return pending;
-	}
 }
 
 export interface WheelScrollerCandidate {
