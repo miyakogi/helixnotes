@@ -52,6 +52,14 @@ export function taskDueDatePart(due: string | null): string {
 	return taskDueDateKey(due) ?? '';
 }
 
+/** Move a due value to a calendar day, keeping any datetime time/zone suffix as written. */
+export function moveTaskDueToDate(due: string | null, date: string): string {
+	if (!due) return date;
+	if (taskDueDateKey(due) === date) return due;
+	const match = /^(\d{4}-\d{2}-\d{2})(.*)$/.exec(due);
+	return match ? `${date}${match[2]}` : date;
+}
+
 export function taskDueTimePart(due: string | null): string {
 	if (!due || DATE_ONLY_RE.test(due)) return '';
 	const zoned = zonedInstant(due);

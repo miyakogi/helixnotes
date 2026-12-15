@@ -16,6 +16,11 @@ export function isTouchpadWheelDelta(deltaY: number, deltaMode: number): boolean
 	return deltaMode === 0 && Math.abs(deltaY) < DISCRETE_WHEEL_STEP_PX;
 }
 
+/** Horizontal-dominant gestures stay native so sideways scrolling is not swallowed. */
+export function isHorizontalWheelGesture(deltaX: number, deltaY: number): boolean {
+	return Math.abs(deltaX) > Math.abs(deltaY);
+}
+
 export class TouchpadWheelAccumulator {
 	#pending = 0;
 

@@ -9,6 +9,7 @@ import {
 	formatTaskDue,
 	isTaskDueOverdue,
 	collectDueTaskNotifications,
+	moveTaskDueToDate,
 	TASK_DUE_DECORATION_RE,
 } from './task-filter.ts';
 import { formatLocalDate } from './time.ts';
@@ -133,6 +134,15 @@ test('due notifications parse zoned datetimes as instants', () => {
 	const instant = new Date('2027-01-01T01:03:00+09:00').getTime();
 	assert.equal(collectDueTaskNotifications([task], instant - 60_000, instant + 60_000).length, 1);
 	assert.equal(collectDueTaskNotifications([task], instant, instant + 60_000).length, 0);
+});
+
+test('moving a due to another day keeps the datetime time suffix', () => {
+  assert.equal(moveTaskDueToDate('2027-01-01T15:30', '2027-01-03'), '2027-01-03T15:30');
+  assert.equal(moveTaskDueToDate('2027-01-01T15:30:45Z', '2027-01-03'), '2027-01-03T15:30:45Z');
+  assert.equal(moveTaskDueToDate('2027-01-01T15:30', '2027-01-01'), '2027-01-01T15:30');
+  assert.equal(moveTaskDueToDate('2027-01-01', '2027-01-03'), '2027-01-03');
+  assert.equal(moveTaskDueToDate('2027-01-01', '2027-01-01'), '2027-01-01');
+  assert.equal(moveTaskDueToDate(null, '2027-01-03'), '2027-01-03');
 });
 
 test('task date keys use the local calendar rather than a locale-specific display string', () => {

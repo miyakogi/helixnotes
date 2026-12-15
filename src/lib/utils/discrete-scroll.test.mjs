@@ -6,6 +6,7 @@ const {
 	normalizeWheelDeltaPx,
 	DiscreteWheelAccumulator,
 	isTouchpadWheelDelta,
+	isHorizontalWheelGesture,
 	TouchpadWheelAccumulator,
 	findWheelScroller,
 } = await import(new URL('./discrete-scroll.ts', import.meta.url));
@@ -28,6 +29,15 @@ test('classifies small pixel deltas as touchpad input', () => {
 	assert.equal(isTouchpadWheelDelta(100, 0), false);
 	assert.equal(isTouchpadWheelDelta(3, 1), false);
 	assert.equal(isTouchpadWheelDelta(1, 2), false);
+});
+
+test('horizontal-dominant gestures are left to native horizontal scrolling', () => {
+	assert.equal(isHorizontalWheelGesture(30, 1), true);
+	assert.equal(isHorizontalWheelGesture(-30, -1), true);
+	assert.equal(isHorizontalWheelGesture(30, 0), true);
+	assert.equal(isHorizontalWheelGesture(0, 100), false);
+	assert.equal(isHorizontalWheelGesture(10, 10), false);
+	assert.equal(isHorizontalWheelGesture(0, 0), false);
 });
 
 test('touchpad accumulator returns the exact accumulated delta on flush', () => {

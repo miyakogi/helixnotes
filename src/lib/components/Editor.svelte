@@ -94,7 +94,6 @@
 	const backlinksPanelId = `${componentId}-backlinks`;
 	let backlinksPanel = $state<BacklinksPanel>();
 	let backlinkRevealRequest = 0;
-	let backlinkRevealTimer: ReturnType<typeof setTimeout> | null = null;
 	let { onMoveToTrash, onOutlineChange, onBacklinksChange, initialOutlineOpen = false, initialBacklinksOpen = false, onShowTag }: {
 		onMoveToTrash?: (path: string) => Promise<boolean>;
 		onOutlineChange?: (open: boolean, panelId: string) => void;
@@ -294,16 +293,6 @@
 		searchTitleReveal = false;
 		searchTagsReveal = false;
 		searchRevealNotice = '';
-		clearBacklinkReveal();
-		source.highlight(null);
-		if (editor && !editor.isDestroyed) {
-			editor.view.dispatch(editor.state.tr.setMeta(targetRevealPluginKey, DecorationSet.empty));
-		}
-	}
-
-	function clearBacklinkReveal() {
-		if (backlinkRevealTimer) clearTimeout(backlinkRevealTimer);
-		backlinkRevealTimer = null;
 		source.highlight(null);
 		if (editor && !editor.isDestroyed) {
 			editor.view.dispatch(editor.state.tr.setMeta(targetRevealPluginKey, DecorationSet.empty));
@@ -334,6 +323,7 @@
 	}
 
 	function revealBacklinkText(mention: BacklinkMention): boolean {
+		clearTargetReveal();
 		if ($sourceMode) {
 			if (!source.view) return false;
 			const text = source.state.doc.toString();
@@ -351,11 +341,7 @@
 				?? candidates[mention.occurrence]
 				?? candidates[0];
 			source.highlight(match, true);
-			if (backlinkRevealTimer) clearTimeout(backlinkRevealTimer);
-			backlinkRevealTimer = setTimeout(() => {
-				source.highlight(null);
-				backlinkRevealTimer = null;
-			}, 2000);
+			targetRevealTimer = setTimeout(clearTargetReveal, 2000);
 			return true;
 		}
 		const currentEditor = editor;
@@ -386,13 +372,7 @@
 		view.dispatch(view.state.tr.setMeta(targetRevealPluginKey, decorations));
 		const element = view.dom.querySelector<HTMLElement>('.backlinks-target-reveal');
 		element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-		if (backlinkRevealTimer) clearTimeout(backlinkRevealTimer);
-		backlinkRevealTimer = setTimeout(() => {
-			if (editor && !editor.isDestroyed) {
-				editor.view.dispatch(editor.state.tr.setMeta(targetRevealPluginKey, DecorationSet.empty));
-			}
-			backlinkRevealTimer = null;
-		}, 2000);
+		targetRevealTimer = setTimeout(clearTargetReveal, 2000);
 		return true;
 	}
 
@@ -8763,6 +8743,7 @@
 				/>
 				<BacklinksPanel
 					bind:this={backlinksPanel}
+					id={backlinksPanelId}
 					vaultPath={$appConfig?.active_vault ?? ''}
 					notePath={$activeNotePath ?? ''}
 					width={$backlinksWidth}

@@ -13,6 +13,7 @@
 		formatTaskDue,
 		isTaskDueOverdue,
 		matchesTaskDueFilter,
+		moveTaskDueToDate,
 		taskDueDateKey,
 		taskDueDatePart,
 		taskDueSortValue,
@@ -289,8 +290,10 @@
 		const t = draggedTask;
 		draggedTask = null;
 		dragOverDate = null;
-		if (!t || t.due === date) return;
-		await onSetTaskDue(t, date);
+		if (!t) return;
+		const nextDue = moveTaskDueToDate(t.due, date);
+		if (nextDue === t.due) return;
+		await onSetTaskDue(t, nextDue);
 		await loadNote(t.note_path);
 	}
 </script>

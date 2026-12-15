@@ -1,7 +1,14 @@
+<script module lang="ts">
+	import type { BacklinksData } from '$lib/types';
+
+	const CACHE_TTL = 2000;
+	const cache = new Map<string, { at: number; data: BacklinksData }>();
+</script>
+
 <script lang="ts">
 	import { getBacklinks } from '$lib/api';
 	import { t as ui } from '$lib/i18n';
-	import type { BacklinkMention, BacklinkNote, BacklinksData } from '$lib/types';
+	import type { BacklinkMention, BacklinkNote } from '$lib/types';
 	import {
 		backlinkMentionKey,
 		hiddenBacklinkMentionCount,
@@ -9,16 +16,14 @@
 		visibleBacklinkMentions,
 	} from '$lib/utils/backlinks';
 
-	let { vaultPath, notePath, width, onclose, onnavigate }: {
+	let { id, vaultPath, notePath, width, onclose, onnavigate }: {
+		id: string;
 		vaultPath: string;
 		notePath: string;
 		width: number;
 		onclose: () => void;
 		onnavigate: (path: string, title: string, mention?: BacklinkMention) => void;
 	} = $props();
-
-	const CACHE_TTL = 2000;
-	const cache = new Map<string, { at: number; data: BacklinksData }>();
 
 	let data = $state<BacklinksData | null>(null);
 	let loading = $state(false);
@@ -47,6 +52,7 @@
 			return;
 		}
 		const key = `${vaultPath}|${notePath}`;
+		if (force) cache.delete(key);
 		if (!force) {
 			const cached = cache.get(key);
 			if (cached && Date.now() - cached.at < CACHE_TTL) {
@@ -72,6 +78,7 @@
 	}
 
 	export function refresh() {
+		cache.clear();
 		void load(true);
 	}
 
@@ -101,7 +108,7 @@
 	}
 </script>
 
-<aside class="backlinks-panel" style="width: {width}px" aria-label={$ui('ui.backlinks')} aria-busy={loading}>
+<aside id={id} class="backlinks-panel" style="width: {width}px" aria-label={$ui('ui.backlinks')} aria-busy={loading}>
 	<div class="backlinks-header">
 		<h3>{$ui('ui.backlinks')}</h3>
 		<div class="backlinks-header-actions">

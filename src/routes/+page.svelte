@@ -7,7 +7,7 @@
 	import { collectDueTaskNotifications, formatTaskDue } from '$lib/utils/task-filter';
 	import { darkThemes, isIOS, isMobile } from '$lib/platform';
 	import { getWheelFontSizeAction } from '$lib/utils/editor-zoom';
-	import { DiscreteWheelAccumulator, TouchpadWheelAccumulator, findWheelScroller, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/discrete-scroll';
+	import { DiscreteWheelAccumulator, TouchpadWheelAccumulator, findWheelScroller, isHorizontalWheelGesture, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/discrete-scroll';
 	import { applyUiScale, defaultUiScale } from '$lib/ui-scale';
 	import { listen } from '@tauri-apps/api/event';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -205,6 +205,7 @@
 			if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 			const target = event.target instanceof Element ? event.target : null;
 			if (!target || target.closest('canvas')) return;
+			if (isHorizontalWheelGesture(event.deltaX, event.deltaY)) return;
 
 			const chain: {
 				el: HTMLElement;
