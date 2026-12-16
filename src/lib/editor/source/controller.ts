@@ -189,6 +189,15 @@ export class SourceController {
 			userEvent: representationOnly ? undefined : 'input' });
 	}
 
+	/** Adopt a disk-side task rewrite without marking dirty or adding an undo step. */
+	applySavedTaskChanges(changes: readonly { from: number; to: number; insert: string }[]): void {
+		if (!changes.length) return;
+		this.dispatch({
+			changes: changes.map(({ from, to, insert }) => ({ from, to, insert })),
+			annotations: [representationChange.of(true), Transaction.addToHistory.of(false)],
+		});
+	}
+
 	select(from: number, to = from, scroll = false): void {
 		const length = this.state.doc.length;
 		this.dispatch({ selection: { anchor: Math.min(from, length), head: Math.min(to, length) },

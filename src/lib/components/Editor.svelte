@@ -45,6 +45,7 @@
 	import { formatClockTime } from '$lib/utils/time';
 	import DOMPurify from 'dompurify';
 	import { splitSnapshot } from '$lib/utils/history-comparison';
+	import { alignTrailingNewline, taskRewriteChanges } from '$lib/utils/saved-body-sync';
 	import HistoryReview from './HistoryReview.svelte';
 	import { RevisionSaveQueue, type SaveRevision } from '$lib/utils/revision-save';
 	import { isCurrentVaultEvent } from '$lib/utils/note-list-updates';
@@ -3814,6 +3815,92 @@
 		}
 	}
 
+	/** Patch the document tree from the common prefix/suffix so the selection stays mapped. */
+	function syncDocChildren(tr: any, oldParent: ProseMirrorNode, parentPos: number, newParent: ProseMirrorNode) {
+		const contentStart = oldParent.type.name === 'doc' ? parentPos : parentPos + 1;
+		let prefix = 0;
+		while (prefix < oldParent.childCount && prefix < newParent.childCount
+			&& oldParent.child(prefix).eq(newParent.child(prefix))) prefix++;
+		let suffix = 0;
+		while (suffix < oldParent.childCount - prefix && suffix < newParent.childCount - prefix
+			&& oldParent.child(oldParent.childCount - 1 - suffix).eq(newParent.child(newParent.childCount - 1 - suffix))) suffix++;
+
+		let pos = contentStart;
+		for (let index = 0; index < prefix; index++) pos += oldParent.child(index).nodeSize;
+		const oldMiddle = oldParent.childCount - prefix - suffix;
+		const newMiddle = newParent.childCount - prefix - suffix;
+		if (oldMiddle === 0 && newMiddle === 0) return;
+
+		if (oldMiddle === 0) {
+			let insertPos = pos;
+			for (let index = prefix; index < newParent.childCount - suffix; index++) {
+				const node = newParent.child(index);
+				tr.insert(insertPos, node);
+				insertPos += node.nodeSize;
+			}
+			return;
+		}
+
+		let oldEnd = pos;
+		for (let index = prefix; index < oldParent.childCount - suffix; index++) oldEnd += oldParent.child(index).nodeSize;
+		if (newMiddle === 0) {
+			tr.delete(pos, oldEnd);
+			return;
+		}
+
+		if (oldMiddle === 1 && newMiddle === 1) {
+			const oldChild = oldParent.child(prefix);
+			const newChild = newParent.child(prefix);
+			if (oldChild.type === newChild.type && oldChild.childCount > 0 && newChild.childCount > 0
+				&& JSON.stringify(oldChild.attrs) === JSON.stringify(newChild.attrs)) {
+				syncDocChildren(tr, oldChild, pos, newChild);
+				return;
+			}
+			tr.replaceWith(pos, oldEnd, newChild);
+			return;
+		}
+
+		tr.delete(pos, oldEnd);
+		let insertPos = pos;
+		for (let index = prefix; index < newParent.childCount - suffix; index++) {
+			const node = newParent.child(index);
+			tr.insert(insertPos, node);
+			insertPos += node.nodeSize;
+		}
+	}
+
+	/** Adopt a disk-side recurring-task rewrite without reloading undo history or the caret. */
+	function adoptSavedTaskRewrite(savedContent: string): boolean {
+		if ($sourceMode) {
+			const oldText = source.state.doc.toString();
+			const newText = alignTrailingNewline(oldText, stripTitleH1(savedContent));
+			const changes = taskRewriteChanges(oldText, newText);
+			if (!changes) return false;
+			source.applySavedTaskChanges(changes);
+			return true;
+		}
+		if (!editor) return false;
+		const oldMarkdown = editorToMarkdown();
+		const newMarkdown = alignTrailingNewline(oldMarkdown, savedContent);
+		if (!taskRewriteChanges(oldMarkdown, newMarkdown)) return false;
+		const dom = new DOMParser().parseFromString(markdownToHtml(savedContent), 'text/html');
+		const newDoc = PMDOMParser.fromSchema(editor.schema).parse(dom.body);
+		const oldDoc = editor.state.doc;
+		if (oldDoc.eq(newDoc)) return true;
+		const tr = editor.state.tr;
+		syncDocChildren(tr, oldDoc, 0, newDoc);
+		if (!tr.doc.eq(newDoc)) return false;
+		ignoreNextUpdate = true;
+		try {
+			editor.view.dispatch(tr.setMeta('addToHistory', false));
+		} finally {
+			ignoreNextUpdate = false;
+		}
+		if (showInfo) scheduleCounts();
+		if (showOutline) scheduleOutline();
+		return true;
+	}
+
 	export function forceSave(allowWhileTrashing = false): Promise<boolean> {
 		saves.cancelScheduled();
 		if (externalOperationBusy || pathMigrationPending) return Promise.resolve(false);
@@ -3875,7 +3962,7 @@
 						value.endsWith('\n') ? value.slice(0, -1) : value;
 					const sentBody = stripOneTrailingNewline(body);
 					const savedBody = stripOneTrailingNewline(savedContent.content);
-					if (savedBody !== sentBody) {
+					if (savedBody !== sentBody && !adoptSavedTaskRewrite(savedContent.content)) {
 						// Reload without a task target: a target would discard the
 						// remembered scroll position and jump (or fail to find the
 						// spawned/removed line and land at the top of the note).
