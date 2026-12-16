@@ -4,7 +4,7 @@
 	import { aiImageCandidates, protectAiMedia, restoreAiMedia, type AiImageCandidate } from '$lib/utils/ai-media';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
-	import { Editor } from '@tiptap/core';
+	import { Editor, getMarkRange } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
 	import TaskList from '@tiptap/extension-task-list';
 	import TaskItem from '@tiptap/extension-task-item';
@@ -70,13 +70,14 @@
 	import { escapeBlockStarts, serializeImage, serializeInlineMarkdownKeepingDollars, serializeCodeBlock, joinMarkdownBlocks, joinListItemBlocks, type ListItemBlock, type MarkdownBlock } from '$lib/editor/markdown';
 	import { restoreTitleHeading, stripTitleHeading, type HiddenTitleHeading } from '$lib/editor/titleVisibility';
 	import { documentHeadings, sourceHeadings, activeHeadingIndex, mapDocumentHeadings, mapSourceHeadings, type OutlineHeading } from '$lib/editor/outline';
-	import { createEditorMarkdownParser } from '$lib/editor/markdownParser';
+	import { createEditorMarkdownParser, resolveWikiLinkPath } from '$lib/editor/markdownParser';
 	import { collectUnresolvedWikiLinkPaths } from '$lib/editor/wikiLinkPaths';
 	import { collectClipboardPayload, isEmptyPayload, needsNativeClipboard, withNativeClipboard, type ClipboardPastePayload } from '$lib/utils/clipboard-paste';
 	import { createSingleLineClipboardSerializer } from '$lib/utils/clipboard-copy';
 	import { externalNoteReferences } from '$lib/editor/externalNote';
 	import { tagIterationKey } from '$lib/utils/tag-styles';
-	import { replaceWithWikiLink } from '$lib/editor/wikiLinks';
+	import { replaceWithWikiLink, wikiLinkAttributes, wikiLinkMarkup } from '$lib/editor/wikiLinks';
+	import { isAutoLinkUrl, isExternalLinkInput } from '$lib/editor/linkPolicy';
 	import { renamedHref, renamedLink, renamedLinkChanges, type LinkRename } from '$lib/editor/renamedLinks';
 	import { countWords, markdownCountText } from '$lib/utils/word-count';
 	import { htmlHasFormatting, looksLikeMarkdown } from '$lib/utils/markdown-paste';
@@ -227,7 +228,10 @@
 	let externalOperationBusy = $state(false);
 	let pathMigrationPending = false;
 	let lastSourceMode = $sourceMode;
-	let linkContextMenu = $state<{ x: number; y: number; href: string; anchor: HTMLAnchorElement } | null>(null);
+	type LinkContextTarget =
+		| { kind: 'link'; x: number; y: number; href: string; element: HTMLAnchorElement }
+		| { kind: 'wiki'; x: number; y: number; raw: string; title: string; path: string; text: string; element: HTMLElement };
+	let linkContextMenu = $state<LinkContextTarget | null>(null);
 	let hiddenTitleHeading: HiddenTitleHeading | null = null;
 	let targetRevealTimer: ReturnType<typeof setTimeout> | null = null;
 	let targetRevealRequest = 0;
@@ -914,13 +918,54 @@
 	let linkSelectionFrom = 0;
 	let linkSelectionTo = 0;
 	let linkModalDisplayText = '';
+	let linkModalMode = $state<'new' | 'link' | 'wiki'>('new');
+	let linkModalOriginalTitle = '';
+	let linkModalOriginalAliased = false;
 	let linkSuggestIndex = $state(0);
 	let linkSuggestTitles = $state<NoteTitleEntry[]>([]);
 	let linkSuggestFiltered = $derived.by(() => {
 		const q = linkModalUrl.trim().toLowerCase();
-		if (!q || q.startsWith('http://') || q.startsWith('https://') || q.startsWith('mailto:')) return [];
-		return linkSuggestTitles.filter(e => e.title.toLowerCase().includes(q)).slice(0, 8);
+		if (!q || isExternalLinkInput(linkModalUrl.trim())) return [];
+		return linkSuggestTitles
+			.map((entry, index) => {
+				const title = entry.title.toLowerCase();
+				const score = title === q ? 0
+					: title.startsWith(q) ? 1
+					: title.includes(' ' + q) || title.includes('-' + q) ? 2
+					: title.includes(q) ? 3 : -1;
+				return { entry, score, index };
+			})
+			.filter(item => item.score >= 0)
+			.sort((a, b) => a.score - b.score || a.index - b.index)
+			.slice(0, 8)
+			.map(item => item.entry);
 	});
+	let linkSuggestDuplicateTitles = $derived.by(() => {
+		const counts = new Map<string, number>();
+		for (const entry of linkSuggestTitles) {
+			const key = entry.title.toLowerCase();
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
+		return new Set([...counts].filter(([, count]) => count > 1).map(([title]) => title));
+	});
+	// A new-link candidate stays selectable even when partial matches exist.
+	let linkModalNewTitle = $derived.by(() => {
+		if (!$appConfig?.enable_wiki_links) return null;
+		if (linkModalMode !== 'new' && linkModalMode !== 'wiki') return null;
+		const raw = linkModalUrl.trim();
+		if (!raw) return null;
+		if (linkModalMode === 'wiki' && raw === linkModalOriginalTitle) return null;
+		if (raw.startsWith('#') || raw.startsWith('/') || /\.md$/i.test(raw) || isExternalLinkInput(raw)) return null;
+		const notes = linkModalNotes();
+		const ref = raw.split('|')[0].trim();
+		const titlePart = ref.replace(/#.*$/, '').replace(/\^.*$/, '').trim();
+		const baseTitle = (titlePart.includes('/') ? titlePart.split('/').pop()! : titlePart).trim();
+		if (!baseTitle) return null;
+		if (notes.some(entry => entry.title.toLowerCase() === baseTitle.toLowerCase())) return null;
+		if (resolveWikiLinkPath(ref, notes)) return null;
+		return baseTitle;
+	});
+	let linkModalRowCount = $derived(linkSuggestFiltered.length + (linkModalNewTitle ? 1 : 0));
 	let textContextMenu = $state<{ x: number; y: number; submenuLeft: boolean } | null>(null);
 	let tableContextMenu = $state<{ x: number; y: number; hasStyling: boolean } | null>(null);
 	let imageToolbar = $state<{ pos: number; x: number; y: number; size: string; src: string; alt: string; title: string; inGrid: boolean; canGroup: boolean } | null>(null);
@@ -3228,6 +3273,8 @@
 
 	const WikiLink = TiptapMark.create({
 		name: 'wikiLink',
+		// Enter starts a new line outside the link, like Markdown links (Link sets this too).
+		keepOnSplit: false,
 		// inclusive: true so typing at the end of a link extends the mark, allowing
 		// the user to edit a title in-place. Moving the cursor one step past the mark
 		// exits it, so typing plain text after a link still works normally.
@@ -5834,7 +5881,7 @@
 				TableRow,
 				CustomTableCell,
 				CustomTableHeader,
-				Link.configure({ openOnClick: false, HTMLAttributes: { class: 'editor-link' }, isAllowedUri: (url, ctx) => ctx.defaultValidate(url) || !url.startsWith('javascript:'), shouldAutoLink: (url) => /^https?:\/\//.test(url) }),
+				Link.configure({ openOnClick: false, HTMLAttributes: { class: 'editor-link' }, isAllowedUri: (url, ctx) => ctx.defaultValidate(url) || !url.startsWith('javascript:'), shouldAutoLink: isAutoLinkUrl }),
 				CustomImage.configure({ inline: true, HTMLAttributes: { class: 'editor-image', crossorigin: 'anonymous' } }),
 				Highlight.configure({ multicolor: true }),
 				Typography,
@@ -6173,17 +6220,57 @@
 
 	export function addLinkFromToolbar() {
 		if (!editor) return;
-		const { from, to } = editor.state.selection;
+		const state = editor.state;
+		const wikiSupported = !!editor.schema.marks.wikiLink && !!$appConfig?.enable_wiki_links;
+		const wikiActive = wikiSupported && editor.isActive('wikiLink');
+		const linkActive = !wikiActive && editor.isActive('link');
+		// Editing an existing link targets its full range without changing the
+		// current selection until the modal confirms (so Cancel/is unchanged keeps it).
+		let from = state.selection.from;
+		let to = state.selection.to;
+		if (wikiActive || linkActive) {
+			const markType = state.schema.marks[wikiActive ? 'wikiLink' : 'link'];
+			const range = markType ? getMarkRange(state.selection.$from, markType) : null;
+			if (range && range.from <= from && range.to >= to) {
+				from = range.from;
+				to = range.to;
+			}
+		}
 		linkSelectionFrom = from;
 		linkSelectionTo = to;
-		const previousUrl = editor.getAttributes('link').href || '';
-		linkModalUrl = decodeURIComponent(previousUrl);
+		linkModalDisplayText = '';
+		if (wikiActive) {
+			const attrs = editor.getAttributes('wikiLink');
+			linkModalMode = 'wiki';
+			linkModalOriginalTitle = typeof attrs.title === 'string' ? attrs.title : '';
+			linkModalOriginalAliased = attrs.aliased === true;
+			linkModalUrl = linkModalOriginalTitle;
+		} else {
+			linkModalMode = linkActive ? 'link' : 'new';
+			linkModalOriginalTitle = '';
+			linkModalOriginalAliased = false;
+			const previousUrl = editor.getAttributes('link').href || '';
+			linkModalUrl = decodeURIComponent(previousUrl);
+		}
 		linkSuggestIndex = 0;
 		linkModal = true;
 		prepareLinkModal();
 	}
 
 	let linkOrigin: EditorOrigin | null = null;
+
+	function resetLinkModal() {
+		linkModal = false;
+		linkModalUrl = '';
+		linkModalDisplayText = '';
+		linkModalMode = 'new';
+		linkModalOriginalTitle = '';
+		linkModalOriginalAliased = false;
+	}
+
+	function linkModalNotes(): NoteTitleEntry[] {
+		return linkSuggestTitles.length ? linkSuggestTitles : wikiLinkTitlesCache;
+	}
 
 	function prepareLinkModal() {
 		const origin = captureOrigin();
@@ -6200,34 +6287,178 @@
 		});
 	}
 
+	/** Insert or update a Markdown link, then leave the caret just outside it. */
+	function applyMarkdownLink(href: string, displayFallback: string) {
+		if (!editor) return;
+		const linkMarkType = editor.schema.marks.link;
+		if (!linkMarkType) return;
+		const from = linkSelectionFrom;
+		const to = linkSelectionTo;
+		const tr = editor.state.tr;
+		if (from === to) {
+			const text = linkModalDisplayText || displayFallback.replace(/\.md$/, '').split('/').pop() || displayFallback;
+			tr.replaceWith(from, to, editor.schema.text(text, [linkMarkType.create({ href })]));
+			tr.setSelection(TextSelection.create(tr.doc, from + text.length));
+		} else {
+			tr.removeMark(from, to, linkMarkType).addMark(from, to, linkMarkType.create({ href }));
+			tr.setSelection(TextSelection.create(tr.doc, to));
+		}
+		tr.setStoredMarks([]);
+		editor.view.dispatch(tr);
+		editor.view.focus();
+	}
+
+	function removeMarkdownLink() {
+		if (!editor) return;
+		const linkMarkType = editor.schema.marks.link;
+		const from = linkSelectionFrom;
+		const to = linkSelectionTo;
+		if (from !== to && linkMarkType) {
+			const tr = editor.state.tr;
+			tr.removeMark(from, to, linkMarkType);
+			tr.setSelection(TextSelection.create(tr.doc, to));
+			tr.setStoredMarks([]);
+			editor.view.dispatch(tr);
+		}
+		editor.view.focus();
+	}
+
+	function removeWikiLink() {
+		if (!editor) return;
+		const wikiMarkType = editor.schema.marks.wikiLink;
+		if (!wikiMarkType) return;
+		const from = linkSelectionFrom;
+		const to = linkSelectionTo;
+		const tr = editor.state.tr;
+		tr.removeMark(from, to, wikiMarkType);
+		tr.setSelection(TextSelection.create(tr.doc, to));
+		tr.setStoredMarks([]);
+		editor.view.dispatch(tr);
+		editor.view.focus();
+	}
+
+	function convertWikiLinkToMarkdown(href: string) {
+		if (!editor) return;
+		const wikiMarkType = editor.schema.marks.wikiLink;
+		const linkMarkType = editor.schema.marks.link;
+		if (!linkMarkType) return;
+		const from = linkSelectionFrom;
+		const to = linkSelectionTo;
+		const tr = editor.state.tr;
+		if (wikiMarkType) tr.removeMark(from, to, wikiMarkType);
+		tr.addMark(from, to, linkMarkType.create({ href }));
+		tr.setSelection(TextSelection.create(tr.doc, to));
+		tr.setStoredMarks([]);
+		editor.view.dispatch(tr);
+		editor.view.focus();
+	}
+
+	/** Insert or retarget a wiki link from a manually typed reference. */
+	function applyManualWikiTarget(raw: string) {
+		if (!editor) return;
+		const from = linkSelectionFrom;
+		const to = linkSelectionTo;
+		const selected = from !== to ? editor.state.doc.textBetween(from, to) : '';
+		const path = resolveWikiLinkPath(raw, linkModalNotes());
+		const display = linkModalMode === 'wiki'
+			? (linkModalOriginalAliased ? selected : raw)
+			: (selected || raw);
+		const tr = replaceWithWikiLink(editor.state, from, to, display, {
+			title: raw,
+			path,
+			aliased: display !== raw,
+		});
+		editor.view.dispatch(tr);
+		editor.view.focus();
+		resetLinkModal();
+	}
+
+	function applyNewWikiLinkCandidate() {
+		if (!editor || !linkOrigin || !canInsert(linkOrigin) || !isOriginCurrent(linkOrigin, true)) return;
+		const raw = linkModalUrl.trim();
+		if (!raw || !linkModalNewTitle) return;
+		applyManualWikiTarget(raw);
+	}
+
 	function linkModalConfirm() {
 		if (!editor || !linkOrigin || !canInsert(linkOrigin) || !isOriginCurrent(linkOrigin, true)) return;
-		let url = linkModalUrl.trim();
-		if (url === '') {
-			editor.chain().focus().setTextSelection({ from: linkSelectionFrom, to: linkSelectionTo }).extendMarkRange('link').unsetLink().run();
-		} else {
-			if (url && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url) && !url.startsWith('/') && !url.startsWith('#') && !url.endsWith('.md')) {
-				url = 'https://' + url;
-			}
-			// Store raw URL - encoding is handled during markdown serialization/parsing
-			const href = url.replace(/[()]/g, (c) => encodeURIComponent(c));
-			if (linkSelectionFrom === linkSelectionTo) {
-				const text = linkModalDisplayText || url.replace(/\.md$/, '').split('/').pop() || url;
-				editor.chain().focus().setTextSelection(linkSelectionFrom).insertContent({
-					type: 'text',
-					text,
-					marks: [{ type: 'link', attrs: { href } }],
-				}).run();
-			} else {
-				editor.chain().focus().setTextSelection({ from: linkSelectionFrom, to: linkSelectionTo }).setMark('link', { href }).run();
-			}
+		if (linkModalMode === 'wiki') {
+			confirmWikiLinkModal();
+			return;
 		}
-		linkModal = false;
-		linkModalUrl = '';
-		linkModalDisplayText = '';
+		const url = linkModalUrl.trim();
+		if (url === '') {
+			removeMarkdownLink();
+			resetLinkModal();
+			return;
+		}
+		if (
+			linkModalMode === 'new'
+			&& $appConfig?.enable_wiki_links
+			&& !url.startsWith('#')
+			&& !url.startsWith('/')
+			&& !/\.md$/i.test(url)
+			&& !isExternalLinkInput(url)
+		) {
+			// Manually typed note names/refs become wiki links too.
+			applyManualWikiTarget(url);
+			return;
+		}
+		// Store raw URL - encoding is handled during markdown serialization/parsing
+		applyMarkdownLink(url.replace(/[()]/g, (c) => encodeURIComponent(c)), url);
+		resetLinkModal();
+	}
+
+	function confirmWikiLinkModal() {
+		if (!editor) return;
+		const url = linkModalUrl.trim();
+		if (url === '') {
+			removeWikiLink();
+			resetLinkModal();
+			return;
+		}
+		if (url === linkModalOriginalTitle) {
+			editor.view.focus();
+			resetLinkModal();
+			return;
+		}
+		// External URLs, in-note anchors and Markdown paths become Markdown links.
+		if (url.startsWith('#') || url.startsWith('/') || /\.md$/i.test(url) || isExternalLinkInput(url)) {
+			convertWikiLinkToMarkdown(url.replace(/[()]/g, (c) => encodeURIComponent(c)));
+			resetLinkModal();
+			return;
+		}
+		// Other text is a wiki reference (title, path or title#heading).
+		applyManualWikiTarget(url);
+	}
+
+	function applyWikiLinkSelection(entry: NoteTitleEntry, isEdit: boolean) {
+		if (!editor) return;
+		const from = linkSelectionFrom;
+		const to = linkSelectionTo;
+		const originalDisplay = editor.state.doc.textBetween(from, to);
+		const anchor = isEdit ? /[#^].*$/.exec(linkModalOriginalTitle)?.[0] ?? '' : '';
+		const displayText = isEdit
+			? (linkModalOriginalAliased ? originalDisplay : undefined)
+			: (originalDisplay || undefined);
+		const { text, attrs } = wikiLinkAttributes(entry, linkModalNotes(), displayText, anchor);
+		const tr = replaceWithWikiLink(editor.state, from, to, text, attrs);
+		editor.view.dispatch(tr);
+		editor.view.focus();
+		resetLinkModal();
 	}
 
 	function linkModalSelectNote(entry: NoteTitleEntry) {
+		if (!editor || !linkOrigin || !canInsert(linkOrigin) || !isOriginCurrent(linkOrigin, true)) return;
+		if (linkModalMode === 'wiki') {
+			applyWikiLinkSelection(entry, true);
+			return;
+		}
+		if (linkModalMode === 'new' && $appConfig?.enable_wiki_links) {
+			applyWikiLinkSelection(entry, false);
+			return;
+		}
+		// Existing Markdown links stay Markdown; disabled wiki links also fall back to it.
 		// Build a relative .md path from the selected note and confirm immediately.
 		// entry.path is vault-relative (e.g. "folder/note.md"); currentNote is absolute.
 		const vaultRoot = $appConfig?.active_vault;
@@ -6253,9 +6484,7 @@
 	}
 
 	function linkModalCancel() {
-		linkModal = false;
-		linkModalUrl = '';
-		linkModalDisplayText = '';
+		resetLinkModal();
 		editor?.chain().focus().run();
 	}
 
@@ -6410,20 +6639,39 @@
 
 	function handleEditorContextMenu(event: MouseEvent) {
 		const target = event.target as HTMLElement;
+		const positionLinkMenu = () => {
+			let lx = event.clientX;
+			let ly = event.clientY;
+			const lw = 200, lh = 200;
+			if (lx + lw > window.innerWidth) lx = window.innerWidth - lw - 8;
+			if (ly + lh > window.innerHeight) ly = window.innerHeight - lh - 8;
+			return { x: Math.max(lx, 4), y: Math.max(ly, 4) };
+		};
+		const wikiEl = target.closest('span[data-wiki-link]') as HTMLElement | null;
+		if (wikiEl) {
+			event.preventDefault();
+			event.stopPropagation();
+			const title = wikiEl.getAttribute('data-title') || '';
+			const text = wikiEl.textContent || '';
+			const raw = wikiLinkMarkup(title, text, wikiEl.getAttribute('data-aliased') === '1');
+			linkContextMenu = {
+				kind: 'wiki',
+				...positionLinkMenu(),
+				raw,
+				title,
+				path: wikiEl.getAttribute('data-path') || '',
+				text,
+				element: wikiEl,
+			};
+			return;
+		}
 		const anchor = target.closest('a');
 		if (anchor) {
 			const href = anchor.getAttribute('href');
 			if (href) {
 				event.preventDefault();
 				event.stopPropagation();
-				let lx = event.clientX;
-				let ly = event.clientY;
-				const lw = 200, lh = 200;
-				if (lx + lw > window.innerWidth) lx = window.innerWidth - lw - 8;
-				if (ly + lh > window.innerHeight) ly = window.innerHeight - lh - 8;
-				if (lx < 4) lx = 4;
-				if (ly < 4) ly = 4;
-				linkContextMenu = { x: lx, y: ly, href, anchor };
+				linkContextMenu = { kind: 'link', ...positionLinkMenu(), href, element: anchor };
 				return;
 			}
 		}
@@ -7333,8 +7581,13 @@
 
 	function linkMenuOpen() {
 		if (!linkContextMenu) return;
-		const href = linkContextMenu.href;
+		const target = linkContextMenu;
 		closeLinkContextMenu();
+		if (target.kind === 'wiki') {
+			navigateToWikiLink(target.path, target.text || target.title);
+			return;
+		}
+		const href = target.href;
 		// Internal .md note link - navigate within the app
 		const notePath = resolveNoteHref(href);
 		if (notePath) {
@@ -7350,34 +7603,41 @@
 
 	function linkMenuCopy() {
 		if (!linkContextMenu) return;
-		navigator.clipboard.writeText(linkContextMenu.href).catch(console.error);
+		const value = linkContextMenu.kind === 'wiki' ? linkContextMenu.raw : linkContextMenu.href;
+		navigator.clipboard.writeText(value).catch(console.error);
 		closeLinkContextMenu();
 	}
 
 	function linkMenuEdit() {
 		if (!linkContextMenu || !editor) return;
-		const anchor = linkContextMenu.anchor;
-		const href = linkContextMenu.href;
+		const target = linkContextMenu;
 		closeLinkContextMenu();
-		// Select the link text so the modal edits the right link
-		const pos = editor.view.posAtDOM(anchor, 0);
+		// Select the link text so the modal edits the right link.
+		const pos = editor.view.posAtDOM(target.element, 0);
 		if (pos >= 0) {
-			editor.chain().focus().setTextSelection(pos).extendMarkRange('link').run();
+			editor.chain()
+				.focus()
+				.setTextSelection(pos)
+				.extendMarkRange(target.kind === 'wiki' ? 'wikiLink' : 'link')
+				.run();
 		}
-		const { from, to } = editor.state.selection;
-		linkSelectionFrom = from;
-		linkSelectionTo = to;
-		linkModalUrl = decodeURIComponent(href);
-		linkModalDisplayText = '';
-		linkModal = true;
-		prepareLinkModal();
+		addLinkFromToolbar();
 	}
 
 	function linkMenuRemove() {
 		if (!linkContextMenu || !editor) return;
-		const anchor = linkContextMenu.anchor;
-		const pos = editor.view.posAtDOM(anchor, 0);
-		if (pos >= 0) {
+		const target = linkContextMenu;
+		const pos = editor.view.posAtDOM(target.element, 0);
+		closeLinkContextMenu();
+		if (pos < 0) return;
+		if (target.kind === 'wiki') {
+			editor.chain()
+				.focus()
+				.setTextSelection(pos)
+				.extendMarkRange('wikiLink')
+				.unsetMark('wikiLink')
+				.run();
+		} else {
 			editor.chain()
 				.focus()
 				.setTextSelection(pos)
@@ -7385,7 +7645,12 @@
 				.unsetLink()
 				.run();
 		}
-		closeLinkContextMenu();
+		const { from, to } = editor.state.selection;
+		if (from !== to) {
+			const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, to));
+			tr.setStoredMarks([]);
+			editor.view.dispatch(tr);
+		}
 	}
 
 	function resolveHrefToAbsPath(href: string): string {
@@ -7399,7 +7664,7 @@
 	}
 
 	async function linkMenuSaveAs() {
-		if (!linkContextMenu) return;
+		if (!linkContextMenu || linkContextMenu.kind !== 'link') return;
 		const href = linkContextMenu.href;
 		closeLinkContextMenu();
 		const absPath = resolveHrefToAbsPath(href);
@@ -8035,7 +8300,7 @@
 			{/if}
 		</div>
 	{:else if id === 'link'}
-		<button class="fmt-btn" class:active={isEditorActive('link')} onclick={addLinkFromToolbar} title={isMobile ? $ui("ui.link") : $ui("ui.link_k", { value0: modKey })}>
+		<button class="fmt-btn" class:active={isEditorActive('link') || (!!$appConfig?.enable_wiki_links && isEditorActive('wikiLink'))} onclick={addLinkFromToolbar} title={isMobile ? $ui("ui.link") : $ui("ui.link_k", { value0: modKey })}>
 			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
 		</button>
 	{:else if id === 'bullet-list'}
@@ -9001,7 +9266,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="link-context-overlay" onclick={(e) => closeFromOverlay(e, closeLinkContextMenu)} onkeydown={(e) => closeOnEscape(e, closeLinkContextMenu)}>
 		<div class="link-context-menu" style="left: {linkContextMenu.x}px; top: {linkContextMenu.y}px">
-			<div class="link-context-url">{linkContextMenu.href}</div>
+			<div class="link-context-url">{linkContextMenu.kind === 'wiki' ? linkContextMenu.raw : linkContextMenu.href}</div>
 			<button onclick={linkMenuOpen}>
 				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" />
@@ -9010,7 +9275,7 @@
 				</svg>
 				{$ui("ui.open_link")}
 			</button>
-			{#if isFileLink(linkContextMenu.href)}
+			{#if linkContextMenu.kind === 'link' && isFileLink(linkContextMenu.href)}
 			<button onclick={linkMenuSaveAs}>
 				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
@@ -9858,18 +10123,27 @@
 				bind:value={linkModalUrl}
 				oninput={() => { linkSuggestIndex = 0; }}
 				onkeydown={(e) => {
-					if (linkSuggestFiltered.length > 0) {
-						if (e.key === 'ArrowDown') { e.preventDefault(); linkSuggestIndex = Math.min(linkSuggestIndex + 1, linkSuggestFiltered.length - 1); return; }
+					if (linkModalRowCount > 0) {
+						if (e.key === 'ArrowDown') { e.preventDefault(); linkSuggestIndex = Math.min(linkSuggestIndex + 1, linkModalRowCount - 1); return; }
 						if (e.key === 'ArrowUp') { e.preventDefault(); linkSuggestIndex = Math.max(linkSuggestIndex - 1, 0); return; }
-						if (e.key === 'Enter') { e.preventDefault(); linkModalSelectNote(linkSuggestFiltered[linkSuggestIndex]); return; }
-					} else {
-						if (e.key === 'Enter') { e.preventDefault(); linkModalConfirm(); }
+					}
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						// Opening a wiki link and confirming unchanged must not pick a suggestion.
+						if (linkModalMode === 'wiki' && linkModalUrl.trim() === linkModalOriginalTitle && linkSuggestIndex === 0) { linkModalConfirm(); return; }
+						if (linkModalRowCount > 0) {
+							if (linkSuggestIndex >= linkSuggestFiltered.length) { applyNewWikiLinkCandidate(); return; }
+							linkModalSelectNote(linkSuggestFiltered[linkSuggestIndex]);
+							return;
+						}
+						linkModalConfirm();
+						return;
 					}
 					if (e.key === 'Escape') { e.preventDefault(); linkModalCancel(); }
 				}}
 				placeholder={$ui("ui.url_or_note_name")}
 			/>
-			{#if linkSuggestFiltered.length > 0}
+			{#if linkModalRowCount > 0}
 				<div class="link-suggest-list">
 					{#each linkSuggestFiltered as entry, i}
 						<button
@@ -9880,8 +10154,22 @@
 						>
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
 							<span class="link-suggest-title">{entry.title}</span>
+							{#if linkSuggestDuplicateTitles.has(entry.title.toLowerCase())}
+								<span class="link-suggest-folder" title={entry.path}>{entry.path.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
+							{/if}
 						</button>
 					{/each}
+					{#if linkModalNewTitle}
+						<button
+							class="link-suggest-item"
+							class:selected={linkSuggestIndex === linkSuggestFiltered.length}
+							onmouseenter={() => linkSuggestIndex = linkSuggestFiltered.length}
+							onmousedown={(e) => { e.preventDefault(); applyNewWikiLinkCandidate(); }}
+						>
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/><path d="M12 12v6M9 15h6"/></svg>
+							<span class="link-suggest-title">{$ui("ui.new_link_candidate", { value0: linkModalNewTitle })}</span>
+						</button>
+					{/if}
 				</div>
 			{/if}
 			<div class="link-modal-actions">
@@ -12683,6 +12971,17 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.link-suggest-folder {
+		margin-left: auto;
+		flex-shrink: 0;
+		max-width: 45%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--text-tertiary);
+		font-size: 11px;
 	}
 
 	/* Text context menu */
