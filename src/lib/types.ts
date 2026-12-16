@@ -14,6 +14,7 @@ export interface NoteEntry {
   relative_path: string;
   meta: NoteMeta;
   preview: string;
+  inline_tags: string[];
 }
 
 export interface TrashNotebookEntry {
@@ -51,6 +52,7 @@ export interface NoteContent {
   meta: NoteMeta;
   content: string;
   raw: string;
+  inline_tags: string[];
 }
 
 export interface VaultConfig {

@@ -1035,8 +1035,9 @@ pub async fn get_notes(
         .active_vault
         .clone()
         .ok_or("No active vault")?;
+    let inline_tag_cache = state.inline_tag_cache.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        operations::scan_notes(&vault_path, notebook_path.as_deref())
+        operations::scan_notes_cached(&vault_path, notebook_path.as_deref(), &inline_tag_cache)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1088,6 +1089,7 @@ pub async fn save_note(
     // Capture the origin before queueing. Waiting must not retarget the write
     // when the main window switches vaults or the calling window closes.
     let save_guard = state.note_save.clone().lock_owned().await;
+    let inline_tag_cache = state.inline_tag_cache.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
         // Keep ordering even if the calling window closes while its save runs.
@@ -1101,7 +1103,9 @@ pub async fn save_note(
             &expected_raw,
             max_versions,
         )?;
-        operations::read_vault_note(&vault_path, &path)
+        let content = operations::read_vault_note(&vault_path, &path)?;
+        inline_tag_cache.insert(std::path::Path::new(&path), content.inline_tags.clone());
+        Ok(content)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1394,9 +1398,12 @@ pub async fn get_all_tags(state: State<'_, AppState>) -> Result<Vec<(String, usi
         .active_vault
         .clone()
         .ok_or("No active vault")?;
-    tauri::async_runtime::spawn_blocking(move || operations::get_all_tags(&vault_path))
-        .await
-        .map_err(|error| error.to_string())?
+    let inline_tag_cache = state.inline_tag_cache.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        operations::get_all_tags_cached(&vault_path, &inline_tag_cache)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 // ── Wiki-links ──
@@ -1538,6 +1545,10 @@ fn extract_wiki_link_occurrences(body: &str) -> Vec<WikiLinkOccurrence> {
             }
             if i + 1 < len {
                 let link_raw = &body[content_start..i];
+                if link_raw.starts_with("tag/") {
+                    i += 2;
+                    continue;
+                }
                 let (reference_raw, display_raw) = match link_raw.split_once('|') {
                     Some((reference, display)) => (reference, display),
                     None => (link_raw, link_raw),
@@ -1591,6 +1602,7 @@ mod graph_link_tests {
             "| a |\n| --- |\n| [[Home\\|start]] and [[Other]] and [[Deep/Note#part\\|x]] |\n";
         assert_eq!(targets(body), ["home", "other", "deep/note"]);
         assert_eq!(targets("[[Home|start]]"), ["home"]);
+        assert_eq!(targets("[[tag/Home]] and [[Home]]"), ["home"]);
     }
 }
 

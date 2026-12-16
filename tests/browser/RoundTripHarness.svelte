@@ -8,7 +8,7 @@
 	const path = '/vault/Note.md';
 	const noteFor = (content: string): NoteContent => ({
 		path, meta: { id: 'roundtrip-note', title: 'Note', tags: [], pinned: false, created: '', modified: '' },
-		content, raw: content,
+		content, raw: content, inline_tags: [],
 	});
 	appConfig.set({ active_vault: '/vault', vaults: [{ path: '/vault', name: 'Test' }],
 		enable_wiki_links: false, title_mode: 'input' } as AppConfig);

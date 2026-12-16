@@ -80,6 +80,11 @@ function assertMarkdown(segments, expected, expectedHtml) {
   assert.equal(markdown.render(serialized), `${expectedHtml}\n`);
 }
 
+test('plain Capacities tag references serialize unchanged', () => {
+  const serialized = serializeInlineMarkdown(paragraph([{ text: '[[tag/Linux Kernel]]' }]));
+  assert.equal(serialized, '[[tag/Linux Kernel]]');
+});
+
 test('keeps bold open when a link ends the marked span', () => {
   assertMarkdown(
     [

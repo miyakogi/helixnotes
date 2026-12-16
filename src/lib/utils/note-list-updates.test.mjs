@@ -23,6 +23,15 @@ test('tag edits remove and insert notes in the appropriate cached views', () => 
   assert.equal(sameNoteTags(note, changed), false);
 });
 
+test('tag views use inline tags and inline-only tag changes refresh the list', () => {
+  const inlineOnly = { ...note, meta: { ...note.meta, tags: [] }, inline_tags: ['work'] };
+  assert.deepEqual(updateNoteList([], inlineOnly, 'tag:work', []), [inlineOnly]);
+  assert.deepEqual(updateNoteList([inlineOnly], { ...inlineOnly, inline_tags: [] }, 'tag:work', []), []);
+  const changedInline = { ...note, inline_tags: ['fresh'] };
+  assert.equal(sameNoteTags(note, changedInline), false);
+  assert.deepEqual(updateNoteList([note], changedInline, 'all', []), [changedInline]);
+});
+
 test('notebook views contain direct children only, with native path separators', () => {
   const windows = { ...note, path: 'C:\\vault\\Work\\Plan.md', relative_path: 'Work\\Plan.md' };
   assert.deepEqual(updateNoteList([], windows, 'nb:C:/vault/Work', []), [windows]);

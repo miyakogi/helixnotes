@@ -1,5 +1,5 @@
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { EditorSelection, type EditorState, type Extension, type TransactionSpec } from '@codemirror/state';
+import type { Completion, CompletionContext, CompletionResult, CompletionSource } from '@codemirror/autocomplete';
+import { EditorSelection, type EditorState, type TransactionSpec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 
@@ -102,8 +102,8 @@ export function applySlashCommand(state: EditorState, from: number, to: number, 
 	return { changes: { from: line.from, to: line.to, insert }, selection: EditorSelection.cursor(line.from + kept.length + 1 + caretOffset), userEvent: 'input.complete' };
 }
 
-export function slashCommands(translate: (key: string) => string = key => key): Extension {
-	const source = (context: CompletionContext): CompletionResult | null => {
+export function slashCompletionSource(translate: (key: string) => string = key => key): CompletionSource {
+	return (context: CompletionContext): CompletionResult | null => {
 		const typed = slashQuery(context.state, context.pos);
 		if (!typed) return null;
 		const matches = matchSlashCommands(typed.query, translate);
@@ -116,22 +116,20 @@ export function slashCommands(translate: (key: string) => string = key => key): 
 		}));
 		return { from: typed.from, options, filter: false };
 	};
-	return [
-		autocompletion({ override: [source], icons: false, closeOnBlur: true, maxRenderedOptions: 20, tooltipClass: () => 'lp-slash-menu' }),
-		EditorView.theme({
-			'.cm-tooltip.cm-tooltip-autocomplete.lp-slash-menu': {
-				background: 'var(--bg-primary, #fff)', color: 'var(--text-primary, inherit)', border: '1px solid var(--border-color, #ddd)',
-				borderRadius: '8px', boxShadow: 'var(--shadow-md, 0 4px 12px rgb(0 0 0 / 0.12))', padding: '4px',
-			},
-			// CodeMirror's base theme makes the list monospace and the selection blue; follow the app instead.
-			'.cm-tooltip.lp-slash-menu > ul': { maxHeight: '18em', minWidth: '13em', fontFamily: 'var(--editor-prose-font, sans-serif)' },
-			'.cm-tooltip.lp-slash-menu > ul > li': { padding: '4px 8px', borderRadius: '5px', lineHeight: '1.5' },
-			'.cm-tooltip.lp-slash-menu > ul > li[aria-selected]': {
-				background: 'var(--bg-active, color-mix(in srgb, var(--accent, #2a7) 14%, transparent))', color: 'var(--text-primary, inherit)',
-			},
-			'.cm-tooltip.lp-slash-menu .cm-completionLabel': { fontFamily: 'var(--font-mono, monospace)', fontSize: '0.9em' },
-			'.cm-tooltip.lp-slash-menu .cm-completionDetail': { color: 'var(--text-secondary, #777)', fontStyle: 'normal', marginLeft: '1em' },
-			'@media (pointer: coarse)': { '.cm-tooltip.lp-slash-menu > ul > li': { padding: '10px 12px' } },
-		}),
-	];
 }
+
+export const slashCommandTheme = EditorView.theme({
+	'.cm-tooltip.cm-tooltip-autocomplete.lp-slash-menu': {
+		background: 'var(--bg-primary, #fff)', color: 'var(--text-primary, inherit)', border: '1px solid var(--border-color, #ddd)',
+		borderRadius: '8px', boxShadow: 'var(--shadow-md, 0 4px 12px rgb(0 0 0 / 0.12))', padding: '4px',
+	},
+	// CodeMirror's base theme makes the list monospace and the selection blue; follow the app instead.
+	'.cm-tooltip.lp-slash-menu > ul': { maxHeight: '18em', minWidth: '13em', fontFamily: 'var(--editor-prose-font, sans-serif)' },
+	'.cm-tooltip.lp-slash-menu > ul > li': { padding: '4px 8px', borderRadius: '5px', lineHeight: '1.5' },
+	'.cm-tooltip.lp-slash-menu > ul > li[aria-selected]': {
+		background: 'var(--bg-active, color-mix(in srgb, var(--accent, #2a7) 14%, transparent))', color: 'var(--text-primary, inherit)',
+	},
+	'.cm-tooltip.lp-slash-menu .cm-completionLabel': { fontFamily: 'var(--font-mono, monospace)', fontSize: '0.9em' },
+	'.cm-tooltip.lp-slash-menu .cm-completionDetail': { color: 'var(--text-secondary, #777)', fontStyle: 'normal', marginLeft: '1em' },
+	'@media (pointer: coarse)': { '.cm-tooltip.lp-slash-menu > ul > li': { padding: '10px 12px' } },
+});

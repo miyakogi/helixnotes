@@ -1,5 +1,6 @@
 use crate::search::{SearchIndex, SearchIndexShutdown};
 use crate::types::AppConfig;
+use crate::vault::inline_tags::InlineTagCache;
 use crate::vault::watcher::VaultWatcher;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicBool;
@@ -42,6 +43,7 @@ pub struct AppState {
     pub vault_transition: tokio::sync::Mutex<()>,
     pub vault_maintenance: Arc<tokio::sync::Mutex<()>>,
     pub note_save: Arc<tokio::sync::Mutex<()>>,
+    pub inline_tag_cache: Arc<InlineTagCache>,
     pub importing: AtomicBool,
     pub syncing: AtomicBool,
     #[cfg(desktop)]
@@ -237,6 +239,7 @@ impl AppState {
             vault_transition: tokio::sync::Mutex::new(()),
             vault_maintenance: Arc::new(tokio::sync::Mutex::new(())),
             note_save: Arc::new(tokio::sync::Mutex::new(())),
+            inline_tag_cache: Arc::new(InlineTagCache::new()),
             importing: AtomicBool::new(false),
             syncing: AtomicBool::new(false),
             #[cfg(desktop)]

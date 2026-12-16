@@ -321,6 +321,7 @@
   "ui.no_matching_notes": "No matching notes",
   "ui.type_to_search_notes": "Type to search notes...",
   "ui.create_note": "Create note \"{value0}\"",
+  "ui.create_tag": "Create tag \"{value0}\"",
   "ui.multiple_notes_found_choose_one": "Multiple notes found - choose one:",
   "ui.generating": "Generating...",
   "ui.ai_result": "AI Result",

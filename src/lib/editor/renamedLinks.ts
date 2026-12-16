@@ -44,6 +44,7 @@ const byPath = (renames: readonly LinkRename[], ref: string) =>
  * `ref` may carry a heading or block (`Note#Part`, `Note^id`) and a `.md` extension; both are kept.
  */
 export function renamedLink(ref: string, display: string | null, renames: LinkRename | readonly LinkRename[]): RenamedLink | null {
+	if (ref.startsWith('tag/')) return null;
 	const list = Array.isArray(renames) ? renames : [renames as LinkRename];
 	const anchorAt = ref.search(/[#^]/);
 	const name = anchorAt < 0 ? ref : ref.slice(0, anchorAt);
@@ -208,6 +209,7 @@ export function renamedLinkChanges(text: string, renames: LinkRename | readonly 
 		const prose = text.slice(from, to);
 		for (const match of prose.matchAll(WIKI_LINK)) {
 			const inner = match[1];
+			if (inner.startsWith('tag/')) continue;
 			// In a table cell the alias separator is written `\|`, since a bare `|` ends the cell.
 			const bar = inner.indexOf('|');
 			const escaped = bar > 0 && inner[bar - 1] === '\\';

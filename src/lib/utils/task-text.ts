@@ -13,6 +13,11 @@ export function taskTextParts(text: string): TaskTextPart[] {
 		const end = start < 0 ? -1 : text.indexOf(']]', start + 2);
 		if (end < 0) break;
 		const raw = text.slice(start + 2, end);
+		if (raw.startsWith('tag/')) {
+			plain += text.slice(pos, end + 2);
+			pos = end + 2;
+			continue;
+		}
 		const pipe = raw.indexOf('|');
 		const label = (pipe < 0 ? raw : raw.slice(pipe + 1)).trim() || raw.slice(0, Math.max(pipe, 0)).trim();
 		if (!label || raw.includes(']') || raw.includes('[')) {

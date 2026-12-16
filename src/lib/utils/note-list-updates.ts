@@ -1,4 +1,5 @@
 import type { FileEvent, NoteEntry } from '../types';
+import { noteHasTag, sameTagSet } from './note-tags.ts';
 
 const normalize = (path: string) => path.includes('\\') ? path.replace(/\\/g, '/') : path;
 
@@ -9,12 +10,12 @@ export function isCurrentVaultEvent(event: FileEvent, vaultPath: string | null):
 }
 
 export function sameNoteTags(left: NoteEntry, right: NoteEntry): boolean {
-  return left.meta.tags.length === right.meta.tags.length &&
-    left.meta.tags.every((tag) => right.meta.tags.includes(tag));
+  return sameTagSet(left.meta.tags, right.meta.tags) &&
+    sameTagSet(left.inline_tags ?? [], right.inline_tags ?? []);
 }
 
 function belongsToList(note: NoteEntry, key: string, quickAccess: string[]): boolean {
-  if (key.startsWith('tag:')) return note.meta.tags.includes(key.slice(4));
+  if (key.startsWith('tag:')) return noteHasTag(note, key.slice(4));
   if (key.startsWith('nb:')) {
     const path = normalize(note.path);
     return path.slice(0, path.lastIndexOf('/')) === normalize(key.slice(3));

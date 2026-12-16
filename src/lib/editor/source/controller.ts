@@ -1,10 +1,13 @@
 import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeDesc, type Extension, type StateCommand, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, drawSelection, keymap, lineNumbers, placeholder, type DecorationSet } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewlineAndIndent, redo, undo } from '@codemirror/commands';
+import { acceptCompletion, autocompletion } from '@codemirror/autocomplete';
 import { HighlightStyle, indentUnit, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown } from '@codemirror/lang-markdown';
 import { sourceMarkdownExtensions } from './syntax.ts';
 import { livePreview, type LivePreviewOptions } from './live-preview.ts';
+import { slashCommandTheme, slashCompletionSource } from './slash-commands.ts';
+import { sourceInlineTags, tagCompletionSource } from './inline-tags.ts';
 import { tags } from '@lezer/highlight';
 import { getSelectionPair } from '../selectionPairs.ts';
 import type { NoteSearchMatch } from '../search';
@@ -112,6 +115,11 @@ const sourceTheme = EditorView.theme({
 	'.cm-cursor': { borderLeftColor: 'var(--text-primary)' },
 	'&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 25%, transparent)' },
 	'.source-search-current': { backgroundColor: 'color-mix(in srgb, var(--accent) 40%, transparent)', outline: '1px solid var(--accent)' },
+	'.cm-line .cm-inline-tag, .lp-rendered .cm-inline-tag': {
+		color: 'var(--accent)', backgroundColor: 'color-mix(in srgb, var(--accent) 12%, transparent)',
+		borderRadius: '3px', padding: '0 1px', cursor: 'pointer',
+	},
+	'.cm-line .cm-inline-tag:hover': { backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)' },
 	'.cm-placeholder': { color: 'var(--text-secondary)' },
 });
 const sourceSyntax = HighlightStyle.define([
@@ -129,6 +137,7 @@ export class SourceController {
 	private presentation = new Compartment();
 	private preview = false;
 	private previewOptions: LivePreviewOptions = {};
+	private previewTranslate: (key: string) => string = key => key;
 	private readOnly = false;
 	private numbers = false;
 	private spellcheck = false;
@@ -143,20 +152,45 @@ export class SourceController {
 		paste?: (event: ClipboardEvent) => boolean;
 		drop?: (event: DragEvent) => boolean;
 		scroll?: () => void;
+		openTag?: (tag: string) => void;
+		getTags?: () => readonly (readonly [string, number])[];
+		createTagLabel?: (tag: string) => string;
 	} = {}) {
 		this.onChange = onChange;
+		const tagsSource = tagCompletionSource(() => events.getTags?.() ?? [], events.createTagLabel);
+		const completionSource = (context: Parameters<typeof tagsSource>[0]) => {
+			const tagResult = tagsSource(context);
+			if (tagResult) return tagResult;
+			if (this.preview) return slashCompletionSource(this.previewTranslate)(context);
+			return null;
+		};
 		this.extensions = [
-			markdown({ extensions: sourceMarkdownExtensions, addKeymap: false }), history(), drawSelection(), sourceSearchDecoration, sourceTheme,
+			markdown({ extensions: sourceMarkdownExtensions, addKeymap: false }), history(), drawSelection(), sourceSearchDecoration, sourceInlineTags(),
+			autocompletion({
+				override: [completionSource], icons: false, closeOnBlur: true, maxRenderedOptions: 20,
+				tooltipClass: () => 'lp-slash-menu',
+			}),
+			slashCommandTheme, sourceTheme,
 			syntaxHighlighting(sourceSyntax), indentUnit.of(SOURCE_INDENT_UNIT), EditorState.tabSize.of(SOURCE_TAB_SIZE),
 			keymap.of([
 				{ key: 'Shift-Enter', run: sourceHardBreak },
 				{ key: 'Enter', run: sourceEnter },
 				{ key: 'Backspace', run: deleteMarkupBackward },
+				{ key: 'Tab', run: acceptCompletion },
 				indentWithTab,
 				...historyKeymap,
 				...defaultKeymap,
 			]),
 			EditorView.domEventHandlers({
+				mousedown: (event) => {
+					if (event.button !== 0) return false;
+					const target = (event.target as HTMLElement).closest?.('.cm-inline-tag') as HTMLElement | null;
+					const tag = target?.getAttribute('data-inline-tag');
+					if (!tag || !events.openTag) return false;
+					event.preventDefault();
+					events.openTag(tag);
+					return true;
+				},
 				keydown: (event, view) => {
 					if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false;
 					const transaction = wrapSourceSelection(view.state, event.key);
@@ -186,6 +220,7 @@ export class SourceController {
 			this.previewOptions[key as keyof LivePreviewOptions] === options[key as keyof LivePreviewOptions])) return;
 		this.preview = enabled;
 		this.previewOptions = options;
+		this.previewTranslate = options.translate ?? (key => key);
 		this.dispatch({ effects: [
 			this.configuration.reconfigure(this.settings()),
 			this.presentation.reconfigure(enabled ? livePreview(options) : []),

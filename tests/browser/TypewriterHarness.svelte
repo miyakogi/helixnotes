@@ -13,7 +13,7 @@
 	const note: NoteContent = {
 		path: '/vault/Note.md',
 		meta: { id: 'typewriter-note', title: 'Note', tags: [], pinned: false, created: '', modified: '' },
-		content, raw: content,
+		content, raw: content, inline_tags: [],
 	};
 	const savedPreference = sessionStorage.getItem('typewriter-scrolling');
 	appConfig.set({ active_vault: '/vault', vaults: [{ path: '/vault', name: 'Test' }],

@@ -1,6 +1,7 @@
 pub mod daily_template;
 pub use helix_sync::vault::frontmatter;
 pub mod import;
+pub mod inline_tags;
 pub mod operations;
 #[cfg(target_os = "linux")]
 mod portal_watcher;

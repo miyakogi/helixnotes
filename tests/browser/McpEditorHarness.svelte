@@ -7,7 +7,7 @@
 	import { createMcpWindowGate, mcpBusy } from '../../src/lib/utils/mcp-editor';
 	import type { AppConfig, NoteContent } from '../../src/lib/types';
 	let editor=$state<Editor>();
-	let note:NoteContent={path:'/vault/Note.md',meta:{id:'stable-id',title:'Note',tags:[],pinned:false,created:'2026-01-01T00:00:00Z',modified:'2026-01-01T00:00:00Z'},content:'# Note\n\nOriginal body',raw:'---\nid: stable-id\ntitle: Note\ntags: []\npinned: false\ncreated: 2026-01-01T00:00:00Z\nmodified: 2026-01-01T00:00:00Z\n---\n# Note\n\nOriginal body\n'};
+	let note:NoteContent={path:'/vault/Note.md',meta:{id:'stable-id',title:'Note',tags:[],pinned:false,created:'2026-01-01T00:00:00Z',modified:'2026-01-01T00:00:00Z'},content:'# Note\n\nOriginal body',raw:'---\nid: stable-id\ntitle: Note\ntags: []\npinned: false\ncreated: 2026-01-01T00:00:00Z\nmodified: 2026-01-01T00:00:00Z\n---\n# Note\n\nOriginal body\n',inline_tags:[]};
 	appConfig.set({active_vault:'/vault',vaults:[{path:'/vault',name:'Work'}],enable_wiki_links:false,hide_title_in_body:false,title_mode:'input',show_line_numbers:false,default_view_mode:true,new_note_editor_mode:'rich'} as AppConfig);
 	activeNote.set(structuredClone(note));activeNotePath.set(note.path);editorDirty.set(false);sourceMode.set(true);
 	const calls:{command:string;args:any}[]=[];

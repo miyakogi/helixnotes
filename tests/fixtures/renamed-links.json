@@ -212,6 +212,20 @@
     "expected": "[[Plan]] [a](My%20Folder/Plan.md) [b](<My Folder/Plan.md>)\n"
   },
   {
+    "name": "capacities tag references are not rewritten as wiki links",
+    "rename": {
+      "old_ref": "Home",
+      "new_ref": "Start",
+      "old_title": "Home",
+      "new_title": "Start",
+      "title_rules": true,
+      "file_rules": true
+    },
+    "note_dir": "",
+    "input": "[[Home]] [[tag/Home]] [[tag/Linux Kernel]]\n",
+    "expected": "[[Start]] [[tag/Home]] [[tag/Linux Kernel]]\n"
+  },
+  {
     "name": "a note moved to the top of the vault",
     "renames": [
       {

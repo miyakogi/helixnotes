@@ -46,6 +46,10 @@ export function findSourceWikiLinkMatches(
 		const end = text.indexOf(']]', contentStart);
 		if (end < 0) break;
 		const raw = text.slice(contentStart, end);
+		if (raw.startsWith('tag/')) {
+			index = end + 2;
+			continue;
+		}
 		const pipe = raw.indexOf('|');
 		const reference = (pipe < 0 ? raw : raw.slice(0, pipe)).replace(/\\$/, '').trim();
 		let display = pipe < 0 ? raw.trim() : raw.slice(pipe + 1).trim();

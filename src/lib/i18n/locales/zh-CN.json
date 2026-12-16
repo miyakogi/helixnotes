@@ -321,6 +321,7 @@
   "ui.no_matching_notes": "没有匹配的笔记",
   "ui.type_to_search_notes": "输入以搜索笔记…",
   "ui.create_note": "创建笔记“{value0}”",
+  "ui.create_tag": "创建标签“{value0}”",
   "ui.multiple_notes_found_choose_one": "找到多条笔记，请选择一条：",
   "ui.generating": "正在生成…",
   "ui.ai_result": "AI 结果",

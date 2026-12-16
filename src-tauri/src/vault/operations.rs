@@ -3,6 +3,7 @@ use crate::types::{
     TrashContents, TrashNotebookEntry, VaultState,
 };
 use crate::vault::frontmatter;
+use crate::vault::inline_tags::{extract_inline_tags, InlineTagCache};
 use chrono::{DateTime, Local, Locale, Utc};
 use rayon::prelude::*;
 use std::cmp::Ordering;
@@ -597,7 +598,16 @@ pub fn count_root_notes(vault_path: &str) -> Result<usize, String> {
     Ok(count)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scan_notes(vault_path: &str, notebook_path: Option<&str>) -> Result<Vec<NoteEntry>, String> {
+    scan_notes_cached(vault_path, notebook_path, &InlineTagCache::new())
+}
+
+pub fn scan_notes_cached(
+    vault_path: &str,
+    notebook_path: Option<&str>,
+    cache: &InlineTagCache,
+) -> Result<Vec<NoteEntry>, String> {
     let scan_path = notebook_path.unwrap_or(vault_path);
     let root = Path::new(scan_path);
     ensure_vault_content_dir(vault_path, root)?;
@@ -646,9 +656,14 @@ pub fn scan_notes(vault_path: &str, notebook_path: Option<&str>) -> Result<Vec<N
 
         let mut notes: Vec<NoteEntry> = paths
             .par_iter()
-            .filter_map(|path| read_note_entry_metadata_only(path, vault_root).ok())
+            .filter_map(|path| read_note_entry_metadata_only_cached(path, vault_root, cache).ok())
             .collect();
 
+        if notebook_path.is_none() {
+            let keep: HashSet<PathBuf> =
+                notes.iter().map(|note| PathBuf::from(&note.path)).collect();
+            cache.retain_vault(vault_root, &keep);
+        }
         log::info!("scan_notes: mobile scan found {} notes", notes.len());
         notes.sort_by_key(|note| std::cmp::Reverse(note.meta.modified));
         return Ok(notes);
@@ -679,9 +694,14 @@ pub fn scan_notes(vault_path: &str, notebook_path: Option<&str>) -> Result<Vec<N
 
         let mut notes: Vec<NoteEntry> = md_files
             .par_iter()
-            .filter_map(|path| read_note_entry_fast(path, vault_root).ok())
+            .filter_map(|path| read_note_entry_cached(path, vault_root, cache).ok())
             .collect();
 
+        if notebook_path.is_none() {
+            let keep: HashSet<PathBuf> =
+                notes.iter().map(|note| PathBuf::from(&note.path)).collect();
+            cache.retain_vault(vault_root, &keep);
+        }
         notes.sort_by_key(|note| std::cmp::Reverse(note.meta.modified));
         Ok(notes)
     }
@@ -692,19 +712,44 @@ fn read_note_entry(path: &Path, vault_root: &Path) -> Result<NoteEntry, String> 
     read_note_entry_from_str(&raw, path, vault_root)
 }
 
+#[cfg(desktop)]
+fn read_note_entry_cached(
+    path: &Path,
+    vault_root: &Path,
+    cache: &InlineTagCache,
+) -> Result<NoteEntry, String> {
+    if let Some(inline_tags) = cache.get(path) {
+        let raw = read_note_head(path)?;
+        return read_note_entry_from_raw(&raw, path, vault_root, Some(inline_tags));
+    }
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let entry = read_note_entry_from_raw(&raw, path, vault_root, None)?;
+    cache.insert(path, entry.inline_tags.clone());
+    Ok(entry)
+}
+
 /// Mobile listing reads the first 2KB and uses the filesystem modification time.
 /// Persisted creation dates survive atomic file replacement.
-#[cfg(any(mobile, test))]
+#[cfg(test)]
 fn read_note_entry_metadata_only(path: &Path, vault_root: &Path) -> Result<NoteEntry, String> {
     let raw = read_note_head(path)?;
+    read_note_entry_metadata_only_from_raw(&raw, path, vault_root, Vec::new())
+}
 
+#[cfg(any(mobile, test))]
+fn read_note_entry_metadata_only_from_raw(
+    raw: &str,
+    path: &Path,
+    vault_root: &Path,
+    inline_tags: Vec<String>,
+) -> Result<NoteEntry, String> {
     let filename = path
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
 
-    let (mut meta, content) = frontmatter::parse_note(&raw, &filename);
+    let (mut meta, content) = frontmatter::parse_note(raw, &filename);
 
     // Creation time belongs to the note, not the replacement file's new inode.
     if let Ok(fs_meta) = fs::metadata(path) {
@@ -731,7 +776,30 @@ fn read_note_entry_metadata_only(path: &Path, vault_root: &Path) -> Result<NoteE
         relative_path: relative,
         meta,
         preview,
+        inline_tags,
     })
+}
+
+#[cfg(mobile)]
+fn read_note_entry_metadata_only_cached(
+    path: &Path,
+    vault_root: &Path,
+    cache: &InlineTagCache,
+) -> Result<NoteEntry, String> {
+    if let Some(inline_tags) = cache.get(path) {
+        let raw = read_note_head(path)?;
+        return read_note_entry_metadata_only_from_raw(&raw, path, vault_root, inline_tags);
+    }
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let filename = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let (_, content) = frontmatter::parse_note(&raw, &filename);
+    let inline_tags = extract_inline_tags(&content);
+    cache.insert(path, inline_tags.clone());
+    read_note_entry_metadata_only_from_raw(&raw, path, vault_root, inline_tags)
 }
 
 const NOTE_HEAD_BLOCK: usize = 2048;
@@ -781,7 +849,7 @@ pub(crate) fn read_note_head(path: &Path) -> Result<String, String> {
 
 /// Fast version: reads the frontmatter and the start of the body (enough for a preview).
 pub(crate) fn read_note_entry_fast(path: &Path, vault_root: &Path) -> Result<NoteEntry, String> {
-    let raw = read_note_head(path)?;
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
     read_note_entry_from_str(&raw, path, vault_root)
 }
 
@@ -789,6 +857,15 @@ fn read_note_entry_from_str(
     raw: &str,
     path: &Path,
     vault_root: &Path,
+) -> Result<NoteEntry, String> {
+    read_note_entry_from_raw(raw, path, vault_root, None)
+}
+
+fn read_note_entry_from_raw(
+    raw: &str,
+    path: &Path,
+    vault_root: &Path,
+    inline_tags: Option<Vec<String>>,
 ) -> Result<NoteEntry, String> {
     let filename = path
         .file_name()
@@ -821,12 +898,14 @@ fn read_note_entry_from_str(
         .to_string();
 
     let preview = frontmatter::extract_preview(&content, 120);
+    let inline_tags = inline_tags.unwrap_or_else(|| extract_inline_tags(&content));
 
     Ok(NoteEntry {
         path: path.to_string_lossy().to_string(),
         relative_path: relative,
         meta,
         preview,
+        inline_tags,
     })
 }
 
@@ -873,11 +952,13 @@ pub(crate) fn read_note_content(
         }
     }
 
+    let inline_tags = extract_inline_tags(&content);
     Ok(NoteContent {
         path: reported_path.to_string(),
         meta,
         content,
         raw,
+        inline_tags,
     })
 }
 
@@ -983,6 +1064,7 @@ pub fn create_note(
         relative_path: relative,
         meta,
         preview: String::new(),
+        inline_tags: Vec::new(),
     })
 }
 
@@ -1175,6 +1257,7 @@ pub fn create_daily_note(
         relative_path: relative,
         meta,
         preview: String::new(),
+        inline_tags: Vec::new(),
     })
 }
 
@@ -1822,6 +1905,9 @@ pub(crate) fn rewrite_renamed_links(
         for found in wiki_link_pattern().captures_iter(prose) {
             let whole = found.get(0).unwrap();
             let inner = &found[1];
+            if inner.starts_with("tag/") {
+                continue;
+            }
             // In a table cell the alias separator is written `\|`, since a bare `|` ends the cell.
             let (reference, separator, display) = match inner.find('|') {
                 Some(bar) if bar > 0 && inner.as_bytes()[bar - 1] == b'\\' => {
@@ -2337,7 +2423,15 @@ pub fn save_vault_state(vault_path: &str, state: &VaultState) -> Result<(), Stri
     replace_file_atomically(&state_path, data.as_bytes())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn get_all_tags(vault_path: &str) -> Result<Vec<(String, usize)>, String> {
+    get_all_tags_cached(vault_path, &InlineTagCache::new())
+}
+
+pub fn get_all_tags_cached(
+    vault_path: &str,
+    cache: &InlineTagCache,
+) -> Result<Vec<(String, usize)>, String> {
     let hn_dir = helixnotes_dir(vault_path);
     let md_files: Vec<PathBuf> = WalkDir::new(vault_path)
         .into_iter()
@@ -2350,16 +2444,28 @@ pub fn get_all_tags(vault_path: &str) -> Result<Vec<(String, usize)>, String> {
         .map(|e| e.path().to_path_buf())
         .collect();
 
-    // Read frontmatter in parallel (only need tags, so the body is not read)
-    let all_tags: Vec<Vec<String>> = md_files
+    let all_tags: Vec<HashSet<String>> = md_files
         .par_iter()
         .filter_map(|path| {
-            let raw = read_note_head(path).ok()?;
-            let filename = path.file_name()?.to_string_lossy().to_string();
-            let (meta, _) = frontmatter::parse_note(&raw, &filename);
-            Some(meta.tags)
+            let (meta_tags, inline_tags) = if let Some(inline) = cache.get(path) {
+                let raw = read_note_head(path).ok()?;
+                let filename = path.file_name()?.to_string_lossy().to_string();
+                let (meta, _) = frontmatter::parse_note(&raw, &filename);
+                (meta.tags, inline)
+            } else {
+                let raw = fs::read_to_string(path).ok()?;
+                let filename = path.file_name()?.to_string_lossy().to_string();
+                let (meta, content) = frontmatter::parse_note(&raw, &filename);
+                let inline = extract_inline_tags(&content);
+                cache.insert(path, inline.clone());
+                (meta.tags, inline)
+            };
+            Some(meta_tags.into_iter().chain(inline_tags).collect())
         })
         .collect();
+
+    let keep: HashSet<PathBuf> = md_files.into_iter().collect();
+    cache.retain_vault(Path::new(vault_path), &keep);
 
     let mut tag_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for tags in all_tags {
@@ -2629,11 +2735,13 @@ pub fn import_note(
                 .unwrap_or_default()
                 .to_string_lossy(),
         );
+        let inline_tags = extract_inline_tags(&content);
         Ok(NoteContent {
             path: destination.to_string_lossy().into_owned(),
             meta,
             content,
             raw: rewritten,
+            inline_tags,
         })
     })();
     if let Err(error) = result {
@@ -3034,12 +3142,18 @@ pub fn get_note_switcher_titles(
         if !seen.insert(relative_path.clone()) {
             continue;
         }
-        let Ok(entry) = read_note_entry_fast(path, vault_root) else {
+        let Ok(raw) = read_note_head(path) else {
             continue;
         };
+        let filename = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let (meta, _) = frontmatter::parse_note(&raw, &filename);
 
         titles.push(NoteTitleEntry {
-            title: entry.meta.title,
+            title: meta.title,
             path: relative_path.to_string_lossy().replace('\\', "/"),
         });
     }
@@ -4730,6 +4844,110 @@ mod tests {
         )
         .unwrap();
         assert!(fs::read_to_string(other).unwrap().contains("Renamed"));
+    }
+
+    #[test]
+    fn inline_tags_are_listed_tagged_counted_and_refreshed_through_the_cache() {
+        use crate::vault::inline_tags::InlineTagCache;
+        let vault = tempfile::tempdir().unwrap();
+        let vault_path = vault.path().to_str().unwrap();
+        let alpha = vault.path().join("Alpha.md");
+        let beta = vault.path().join("Beta.md");
+        fs::write(&alpha, "# Note\n\nBody #Alpha and #shared.\n").unwrap();
+        fs::write(
+            &beta,
+            "---\ntitle: Beta\ntags: [shared, front]\n---\n# Beta\n\n#日本語タグ #shared\n",
+        )
+        .unwrap();
+
+        let cache = InlineTagCache::new();
+        let notes = super::scan_notes_cached(vault_path, None, &cache).unwrap();
+        let alpha_note = notes
+            .iter()
+            .find(|n| n.path == alpha.to_string_lossy())
+            .unwrap();
+        let beta_note = notes
+            .iter()
+            .find(|n| n.path == beta.to_string_lossy())
+            .unwrap();
+        assert_eq!(alpha_note.inline_tags, vec!["Alpha", "shared"]);
+        assert_eq!(beta_note.meta.tags, vec!["shared", "front"]);
+        assert_eq!(beta_note.inline_tags, vec!["日本語タグ", "shared"]);
+        assert_eq!(
+            super::get_all_tags_cached(vault_path, &cache).unwrap(),
+            vec![
+                ("shared".to_string(), 2),
+                ("Alpha".to_string(), 1),
+                ("front".to_string(), 1),
+                ("日本語タグ".to_string(), 1),
+            ]
+        );
+
+        let read = super::read_note(vault_path, alpha.to_str().unwrap()).unwrap();
+        assert_eq!(read.inline_tags, vec!["Alpha", "shared"]);
+
+        // A changed body invalidates the cached tags and updates both listings and counts.
+        fs::write(&alpha, "# Note\n\nUpdated #Beta with more text.\n").unwrap();
+        let notes = super::scan_notes_cached(vault_path, None, &cache).unwrap();
+        let alpha_note = notes
+            .iter()
+            .find(|n| n.path == alpha.to_string_lossy())
+            .unwrap();
+        assert_eq!(alpha_note.inline_tags, vec!["Beta"]);
+        assert_eq!(
+            super::get_all_tags_cached(vault_path, &cache).unwrap(),
+            vec![
+                ("Beta".to_string(), 1),
+                ("front".to_string(), 1),
+                ("shared".to_string(), 1),
+                ("日本語タグ".to_string(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn spaced_frontmatter_tags_remain_whole_across_listing_counting_and_save() {
+        use crate::vault::inline_tags::InlineTagCache;
+        let vault = tempfile::tempdir().unwrap();
+        let path = vault.path().join("Note.md");
+        let vault_path = vault.path().to_str().unwrap();
+        fs::write(
+            &path,
+            "---\ntitle: Note\ntags:\n  - two words\n  - mixed  spaces\n---\n# Note\n\nBody\n",
+        )
+        .unwrap();
+
+        let cache = InlineTagCache::new();
+        let notes = super::scan_notes_cached(vault_path, None, &cache).unwrap();
+        assert_eq!(notes[0].meta.tags, vec!["two words", "mixed  spaces"]);
+        assert!(notes[0].inline_tags.is_empty());
+        assert_eq!(
+            super::get_all_tags_cached(vault_path, &cache).unwrap(),
+            vec![
+                ("mixed  spaces".to_string(), 1),
+                ("two words".to_string(), 1),
+            ]
+        );
+
+        let note = super::read_note(vault_path, path.to_str().unwrap()).unwrap();
+        assert_eq!(note.meta.tags, vec!["two words", "mixed  spaces"]);
+        super::save_note(
+            vault_path,
+            path.to_str().unwrap(),
+            &note.meta,
+            "# Note\n\nUpdated\n",
+            &note.raw,
+        )
+        .unwrap();
+        let saved = super::read_note(vault_path, path.to_str().unwrap()).unwrap();
+        assert_eq!(saved.meta.tags, vec!["two words", "mixed  spaces"]);
+        assert_eq!(
+            super::get_all_tags_cached(vault_path, &cache).unwrap(),
+            vec![
+                ("mixed  spaces".to_string(), 1),
+                ("two words".to_string(), 1),
+            ]
+        );
     }
 
     #[test]

@@ -123,7 +123,7 @@ function wikiLink(state: StateInline, silent: boolean): boolean {
   const end = state.src.indexOf(']]', state.pos + 2);
   if (end < 0 || end + 2 > state.posMax) return false;
   const raw = state.src.slice(state.pos + 2, end);
-  if (!raw || raw.includes(']')) return false;
+  if (!raw || raw.includes(']') || raw.startsWith('tag/')) return false;
   if (!silent) {
     const pipe = raw.indexOf('|');
     const reference = (pipe < 0 ? raw : raw.slice(0, pipe)).trim();

@@ -10,6 +10,8 @@ pub struct NoteEntry {
     pub relative_path: String,
     pub meta: NoteMeta,
     pub preview: String,
+    #[serde(default)]
+    pub inline_tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +51,8 @@ pub struct NoteContent {
     pub meta: NoteMeta,
     pub content: String,
     pub raw: String,
+    #[serde(default)]
+    pub inline_tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

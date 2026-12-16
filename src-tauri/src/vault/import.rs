@@ -131,6 +131,9 @@ pub fn import(vault_path: &str) -> Result<ImportResult, String> {
         let after_links = wiki_link_re
             .replace_all(&content, |caps: &regex::Captures| {
                 let note_ref = &caps[1];
+                if note_ref.starts_with("tag/") {
+                    return caps[0].to_string();
+                }
                 let display_param = caps.get(2).map(|m| m.as_str()).unwrap_or("");
                 let (file_part, anchor) = split_anchor(note_ref);
                 if file_part.is_empty() {

@@ -96,6 +96,7 @@
 	import { openNoteWindow } from '$lib/utils/window';
 	import { normalizeStartupView, resolveStartupTarget } from '$lib/utils/startup-view';
 	import { isCurrentVaultEvent, sameNoteTags, updateNoteList } from '$lib/utils/note-list-updates';
+	import { noteTags } from '$lib/utils/note-tags';
 	import { beginNoteNavigation, isCurrentNoteNavigation, cancelNoteNavigation } from '$lib/utils/note-navigation';
 	import { registerMcpReadiness, mcpBusy } from '$lib/utils/mcp-editor';
 	import { isPathInDirectory, isTrashedNote } from '$lib/utils/paths';
@@ -272,6 +273,18 @@
 		} else {
 			scheduleFileRefresh(false);
 		}
+	}
+
+	function handleInlineTagsChanged(path: string, nextInlineTags: string[]) {
+		if (!ownerIsCurrent()) return;
+		// Body saves already refreshed the backend tag cache; update the lists and sidebar immediately.
+		const previous = recentChanges.get(path) ?? get(notes).find((note) => note.path === path);
+		if (previous) {
+			const updated = { ...previous, inline_tags: [...nextInlineTags] };
+			recentChanges.set(path, updated);
+			noteList?.updateNote(updated);
+		}
+		void sidebar?.refreshTags();
 	}
 
 	async function applyStartupTarget(target: StartupTarget): Promise<boolean> {
@@ -1284,7 +1297,7 @@
 			if ($viewMode === 'all') {
 				const tagMap = new Map<string, number>();
 				for (const note of $notes) {
-					for (const tag of note.meta.tags) {
+					for (const tag of noteTags(note)) {
 						tagMap.set(tag, (tagMap.get(tag) ?? 0) + 1);
 					}
 				}
@@ -1592,7 +1605,7 @@
 				<NoteList bind:this={noteList} onNoteSelected={handleNoteSelected} onBeforeNoteSwitch={() => editor?.flushSave() ?? Promise.resolve(true)} onBeforeNoteDuplicate={() => editor?.forceSave() ?? Promise.resolve(true)} onBeforePathMutation={() => editor?.beginPathMutation() ?? Promise.resolve(() => {})} onPathsMoved={handlePathsMoved} onUpdateActiveNote={updateActiveNoteMetadata} onTagsChanged={handleTagsChanged} onRefreshTags={() => { if (!isMobile) void sidebar?.refreshTags(); }} onNoteMoved={() => sidebar?.refresh()} onNoteCreated={(token) => { editor?.focusTitle(token); }} onToggleTask={toggleTask} onSetTaskPriority={changeTaskPriority} onSetTaskDue={changeTaskDue} onSetTaskRecur={changeTaskRecur} onSetTaskUntil={changeTaskUntil} />
 			</div>
 			<div class="mobile-panel mobile-editor-panel" class:active={$mobileView === 'editor' || tabletLayout}>
-				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onOutlineChange={handleOutlineChange} onBacklinksChange={handleBacklinksChange} initialOutlineOpen={outlineOpen} initialBacklinksOpen={backlinksOpen} onShowTag={showTagNotes} />
+				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onOutlineChange={handleOutlineChange} onBacklinksChange={handleBacklinksChange} initialOutlineOpen={outlineOpen} initialBacklinksOpen={backlinksOpen} onShowTag={showTagNotes} onInlineTagsChanged={handleInlineTagsChanged} />
 			</div>
 		</div>
 
@@ -1671,7 +1684,7 @@
 			{/if}
 
 			<div class="editor-panel">
-				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onOutlineChange={handleOutlineChange} onBacklinksChange={handleBacklinksChange} initialOutlineOpen={outlineOpen} initialBacklinksOpen={backlinksOpen} onShowTag={showTagNotes} />
+				<Editor bind:this={editor} onMoveToTrash={trashOpenNote} onOutlineChange={handleOutlineChange} onBacklinksChange={handleBacklinksChange} initialOutlineOpen={outlineOpen} initialBacklinksOpen={backlinksOpen} onShowTag={showTagNotes} onInlineTagsChanged={handleInlineTagsChanged} />
 				{#if $viewMode === 'tasks' && !taskNoteOpened}
 					<div class="tasks-editor-placeholder">
 						<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">

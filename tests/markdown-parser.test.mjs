@@ -52,6 +52,14 @@ test('fence rendering preserves leading, internal and extra trailing blank lines
   assert.equal(unescape(escapedCode(html)), code);
 });
 
+test('Capacities-style tag references stay literal text instead of wiki links', () => {
+  const html = parser.render('[[tag/Linux Kernel]] and [[Note]]', {
+    wikiLinkTitles: [{ path: 'Note.md', title: 'Note' }],
+  });
+  assert.match(html, /\[\[tag\/Linux Kernel\]\]/);
+  assert.equal((html.match(/data-wiki-link/g) ?? []).length, 1);
+});
+
 test('inline and multiline code protect math, wiki and legacy links', () => {
   const html = parser.render('`` $x$ [[Note]] [a](a b) ` `` and `line\n$x$`', { wikiLinkTitles: [] });
   assert.match(html, /<code[^>]*>\$x\$ \[\[Note\]\] \[a\]\(a b\) `<\/code>/);

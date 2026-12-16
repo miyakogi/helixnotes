@@ -37,8 +37,8 @@
 	import { readFile } from '@tauri-apps/plugin-fs';
 	import { openFile, openUrl, copyFileTo, copyImageToClipboard as copyImageToClipboardCmd, writeBytesTo, copyPngToClipboard, copyTextToClipboard } from '$lib/api';
 	import { save as saveDialog } from '@tauri-apps/plugin-dialog';
-	import { activeNote, activeNotePath, appConfig, editorDirty, sourceMode, livePreviewMode, focusMode, readOnly, quickAccessPaths, notes, navHistory, canGoBack, canGoForward, viewerNote, viewMode, notebooks, outlineWidth, backlinksWidth } from '$lib/stores/app';
-	import { saveNote, importNote, createNote, saveImage, saveAttachment, readClipboardImage, readClipboardContents, addQuickAccess, removeQuickAccess, getQuickAccess, getNoteVersions, getNoteVersionContent, createVersion, aiAsk, getAllNoteTitles, readNote, renameNote, setToolbarLayout } from '$lib/api';
+	import { activeNote, activeNotePath, appConfig, editorDirty, sourceMode, livePreviewMode, focusMode, readOnly, quickAccessPaths, notes, navHistory, canGoBack, canGoForward, viewerNote, viewMode, notebooks, outlineWidth, backlinksWidth, tags } from '$lib/stores/app';
+	import { saveNote, importNote, createNote, saveImage, saveAttachment, readClipboardImage, readClipboardContents, addQuickAccess, removeQuickAccess, getQuickAccess, getNoteVersions, getNoteVersionContent, createVersion, aiAsk, getAllNoteTitles, readNote, renameNote, setToolbarLayout, getAllTags } from '$lib/api';
 	import type { NoteContent, VersionEntry, AiStreamEvent, NoteTitleEntry, TaskItem as TaskRecord, FileEvent, SearchTarget, ToolbarLayout, BacklinkMention } from '$lib/types';
 	import { listen } from '@tauri-apps/api/event';
 	import { debounce } from '$lib/utils/debounce';
@@ -67,7 +67,7 @@
 	import { convertListNode, createTaskListInputRule, mixedListBackspaceTransaction, nearestListItemName, type MixedListName } from '$lib/editor/mixedLists';
 	import { clearFormatting } from '$lib/editor/clearFormatting';
 	import { toolbarLabels, resolveToolbarLayout, groupToolbarButtons, moveToolbarButton, toolbarLayoutPreference, type ToolbarButtonId, type ToolbarArea, type ResolvedToolbarLayout } from '$lib/editor/toolbar';
-	import { buildCodeCopyDecorations, buildTaskMetaDecorations, focusedPlaceholderDecorations } from '$lib/editor/decorations';
+	import { buildCodeCopyDecorations, buildInlineTagDecorations, buildTaskMetaDecorations, focusedPlaceholderDecorations } from '$lib/editor/decorations';
 	import { escapeBlockStarts, serializeImage, serializeInlineMarkdownKeepingDollars, serializeCodeBlock, joinMarkdownBlocks, joinListItemBlocks, type ListItemBlock, type MarkdownBlock } from '$lib/editor/markdown';
 	import { restoreTitleHeading, stripTitleHeading, type HiddenTitleHeading } from '$lib/editor/titleVisibility';
 	import { documentHeadings, sourceHeadings, activeHeadingIndex, mapDocumentHeadings, mapSourceHeadings, type OutlineHeading } from '$lib/editor/outline';
@@ -90,6 +90,9 @@
 	import { resizeBacklinksWidth, pickBacklinkMatch, findSourceWikiLinkMatches } from '$lib/utils/backlinks';
 	import TagSuggestInput from './TagSuggestInput.svelte';
 	import TagLabel from './TagLabel.svelte';
+	import InlineTagSuggestionList from './InlineTagSuggestionList.svelte';
+	import { formatCapacitiesTag, formatCreatedInlineTag, formatInlineTag, inlineTagPrefixAt, newInlineTagCandidate, normalizeInlineTagName } from '$lib/utils/inline-tags';
+	import { noteTags, sameTagSet } from '$lib/utils/note-tags';
 	import ImageViewer from './ImageViewer.svelte';
 	import { isMobile, isAndroid } from '$lib/platform';
 	import ResizeHandle from './ResizeHandle.svelte';
@@ -99,7 +102,7 @@
 	const backlinksPanelId = `${componentId}-backlinks`;
 	let backlinksPanel = $state<BacklinksPanel>();
 	let backlinkRevealRequest = 0;
-	let { onMoveToTrash, onOutlineChange, onBacklinksChange, initialOutlineOpen = false, initialBacklinksOpen = false, onShowTag }: {
+	let { onMoveToTrash, onOutlineChange, onBacklinksChange, initialOutlineOpen = false, initialBacklinksOpen = false, onShowTag, onInlineTagsChanged }: {
 		onMoveToTrash?: (path: string) => Promise<boolean>;
 		onOutlineChange?: (open: boolean, panelId: string) => void;
 		onBacklinksChange?: (open: boolean) => void;
@@ -107,6 +110,8 @@
 		initialBacklinksOpen?: boolean;
 		/** Shows the notes carrying a tag. Without it (a detached note window) the tags open the tag editor. */
 		onShowTag?: (tag: string) => void;
+		/** Reports body tag changes right after a successful save so tag lists refresh without waiting for the watcher. */
+		onInlineTagsChanged?: (path: string, inlineTags: string[]) => void;
 	} = $props();
 
 	let showBacklinks = $state(false);
@@ -249,6 +254,7 @@
 		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
 	});
 	const trashPreview = $derived(isTrashedNote($activeNotePath, $appConfig?.active_vault));
+	const activeNoteTags = $derived($activeNote ? noteTags($activeNote) : []);
 	const spellcheck = $derived($appConfig?.spellcheck ?? false);
 	const typewriterScrolling = $derived($appConfig?.typewriter_scrolling ?? false);
 	let typewriterFrame = 0;
@@ -266,7 +272,9 @@
 			scheduleOutline();
 			scheduleOutlineActive();
 		}
-	}, { paste: handleFilePaste, drop: handleFileDrop, scroll: scheduleOutlineActive });
+	}, { paste: handleFilePaste, drop: handleFileDrop, scroll: scheduleOutlineActive,
+		getTags: () => get(tags), openTag: (tag) => onShowTag?.(tag),
+		createTagLabel: (tag) => uiText('ui.create_tag', { value0: tag }) });
 	$effect(() => {
 		source.setSpellcheck(spellcheck);
 		// The rich editor reads its attributes again on a state update; no transaction is needed.
@@ -2500,6 +2508,34 @@
 		},
 	});
 
+	const inlineTagPluginKey = new PluginKey('inlineTags');
+	const InlineTagDecorations = Extension.create({
+		name: 'inlineTagDecorations',
+		addProseMirrorPlugins() {
+			return [
+				lazyDecorationPlugin(inlineTagPluginKey, buildInlineTagDecorations),
+				new Plugin({
+					key: new PluginKey('inlineTagClick'),
+					props: {
+						handleDOMEvents: {
+							click: (_view, event) => {
+								if (event.button !== 0 || !onShowTag) return false;
+								const target = event.target as HTMLElement;
+								const tagEl = target.closest?.('[data-inline-tag]') as HTMLElement | null;
+								const tag = tagEl?.getAttribute('data-inline-tag');
+								if (!tag) return false;
+								event.preventDefault();
+								event.stopPropagation();
+								onShowTag(tag);
+								return true;
+							},
+						},
+					},
+				}),
+			];
+		},
+	});
+
 	const MoveLineShortcuts = Extension.create({
 		name: 'moveLineShortcuts',
 		addProseMirrorPlugins() {
@@ -3007,6 +3043,255 @@
 				}),
 			];
 		},
+	});
+
+	// ── Inline tag completion ──
+
+	type InlineTagSuggestion = { tag: string; count: number };
+
+	let inlineTagMenu = $state<{ x: number; y: number; query: string; from: number; bracketed: boolean; capacities: boolean } | null>(null);
+	let inlineTagSelectedIndex = $state(0);
+	let inlineTagTypedByUser = false;
+	let inlineTagSuppressAt: number | null = null;
+	let inlineTagCatalogLoading = false;
+
+	async function ensureInlineTagCatalog() {
+		if (inlineTagCatalogLoading || get(tags).length > 0) return;
+		inlineTagCatalogLoading = true;
+		try {
+			const loaded = await getAllTags();
+			if (loaded.length) {
+				$tags = loaded;
+				if (editor) updateInlineTagMenu();
+			}
+		} catch (error) {
+			console.error('Failed to load tags:', error);
+		} finally {
+			inlineTagCatalogLoading = false;
+		}
+	}
+
+	function filterInlineTagSuggestions(
+		catalog: readonly (readonly [string, number])[],
+		query: string,
+		bracketed: boolean,
+		capacities: boolean
+	): InlineTagSuggestion[] {
+		const q = query.trim().toLowerCase();
+		const seen = new Set<string>();
+		const matches: Array<InlineTagSuggestion & { prefix: boolean; order: number }> = [];
+		for (const [rawName, count] of catalog) {
+			const tag = normalizeInlineTagName(rawName);
+			if (!tag || seen.has(tag)) continue;
+			const lowerTag = tag.toLowerCase();
+			if (!lowerTag.includes(q)) continue;
+			const label = capacities
+				? formatCapacitiesTag(tag)
+				: bracketed
+					? (/[\r\n\]]/.test(tag) ? null : `#[${tag}]`)
+					: formatInlineTag(tag);
+			if (!label) continue;
+			seen.add(tag);
+			matches.push({ tag, count, prefix: lowerTag.startsWith(q), order: matches.length });
+		}
+		matches.sort((a, b) => Number(b.prefix) - Number(a.prefix) || a.order - b.order);
+		return matches.slice(0, 8).map(({ tag, count }) => ({ tag, count }));
+	}
+
+	let inlineTagSuggestions = $derived.by(() => {
+		if (!inlineTagMenu) return [];
+		return filterInlineTagSuggestions($tags, inlineTagMenu.query, inlineTagMenu.bracketed, inlineTagMenu.capacities);
+	});
+
+	let inlineTagCreateName = $derived.by(() => {
+		if (!inlineTagMenu) return null;
+		return newInlineTagCandidate($tags, inlineTagMenu.query, inlineTagMenu.bracketed, inlineTagMenu.capacities);
+	});
+
+	let inlineTagRowCount = $derived(inlineTagSuggestions.length + (inlineTagCreateName ? 1 : 0));
+
+	function closeInlineTagMenu() {
+		inlineTagMenu = null;
+		inlineTagSelectedIndex = 0;
+		inlineTagSuppressAt = null;
+	}
+
+	function updateInlineTagMenu() {
+		if (inlineTagSuppressAt !== null) {
+			// Keep the completion closed while the selection stays right after the accepted tag;
+			// focus/selection bookkeeping transactions must not immediately reopen it.
+			if (editor && editor.state.selection.empty && editor.state.selection.from === inlineTagSuppressAt) {
+				inlineTagMenu = null;
+				inlineTagSelectedIndex = 0;
+				return;
+			}
+			inlineTagSuppressAt = null;
+		}
+		inlineTagTypedByUser = false;
+		if (!editor || $sourceMode || $readOnly || !editor.isEditable || editor.view.composing) {
+			closeInlineTagMenu();
+			return;
+		}
+		const { state } = editor;
+		const { selection } = state;
+		if (!selection.empty) {
+			closeInlineTagMenu();
+			return;
+		}
+		const resolvedFrom = selection.$from;
+		const parent = resolvedFrom.parent;
+		if (!parent.isTextblock || parent.type.name === 'codeBlock' || parent.type.name === 'mathBlock') {
+			closeInlineTagMenu();
+			return;
+		}
+		if (resolvedFrom.marks().some((mark: any) => mark.type.name === 'code' || mark.type.name === 'wikiLink')) {
+			closeInlineTagMenu();
+			return;
+		}
+		let textBefore = '';
+		const cursorOffset = resolvedFrom.parentOffset;
+		parent.forEach((child, offset) => {
+			if (offset >= cursorOffset) return false;
+			if (child.isText) {
+				textBefore += child.text!.slice(0, Math.min(child.nodeSize, cursorOffset - offset));
+			}
+		});
+		const openWiki = textBefore.lastIndexOf('[[');
+		if (openWiki > textBefore.lastIndexOf(']]') && !textBefore.slice(openWiki).startsWith('[[tag/')) {
+			closeInlineTagMenu();
+			return;
+		}
+		const prefix = inlineTagPrefixAt(textBefore);
+		if (!prefix) {
+			closeInlineTagMenu();
+			return;
+		}
+		if (get(tags).length === 0) void ensureInlineTagCatalog();
+		const capacities = prefix.capacities === true;
+		const catalog = get(tags);
+		const matches = filterInlineTagSuggestions(catalog, prefix.query, prefix.bracketed, capacities);
+		const createName = newInlineTagCandidate(catalog, prefix.query, prefix.bracketed, capacities);
+		const rowCount = matches.length + (createName ? 1 : 0);
+		if (!rowCount) {
+			closeInlineTagMenu();
+			return;
+		}
+		const from = resolvedFrom.pos - (textBefore.length - prefix.from);
+		const coords = editor.view.coordsAtPos(from);
+		let x = coords.left;
+		if (x + 240 > window.innerWidth) x = window.innerWidth - 250;
+		if (x < 4) x = 4;
+		const vv = window.visualViewport;
+		const visibleBottom = isMobile && vv ? vv.height + (vv.offsetTop || 0) : window.innerHeight;
+		const menuHeight = 280;
+		let y = coords.bottom + 4;
+		if (y + menuHeight > visibleBottom) y = coords.top - menuHeight - 4;
+		if (y < 4) y = 4;
+		const previousQuery = inlineTagMenu?.query;
+		const previousBracketed = inlineTagMenu?.bracketed;
+		const previousCapacities = inlineTagMenu?.capacities;
+		inlineTagMenu = { x, y, query: prefix.query, from, bracketed: prefix.bracketed, capacities };
+		if (previousQuery !== prefix.query || previousBracketed !== prefix.bracketed
+			|| previousCapacities !== capacities || inlineTagSelectedIndex >= rowCount) {
+			inlineTagSelectedIndex = 0;
+		}
+	}
+
+	function selectInlineTagSuggestion(tag: string) {
+		if (!editor || !inlineTagMenu) return;
+		const bracketed = inlineTagMenu.bracketed;
+		const capacities = inlineTagMenu.capacities;
+		const formatted = capacities
+			? formatCreatedInlineTag(tag, false, true)
+			: bracketed
+				? formatCreatedInlineTag(tag, true, false)
+				: formatInlineTag(tag);
+		if (!formatted) {
+			closeInlineTagMenu();
+			return;
+		}
+		const state = editor.state;
+		const { from } = inlineTagMenu;
+		let to = state.selection.from;
+		const charAfter = (pos: number) => pos < state.doc.content.size
+			? state.doc.textBetween(pos, Math.min(pos + 1, state.doc.content.size))
+			: '';
+		if (capacities && charAfter(to) === ']' && charAfter(to + 1) === ']') to += 2;
+		else if (bracketed && charAfter(to) === ']') to += 1;
+		let insertion = formatted;
+		if (!bracketed && (to >= state.selection.$from.end() || /[\p{L}\p{N}_/-]/u.test(charAfter(to)))) insertion += ' ';
+		const caret = from + insertion.length;
+		closeInlineTagMenu();
+		inlineTagSuppressAt = caret;
+		const transaction = state.tr.insertText(insertion, from, to);
+		transaction.setSelection(TextSelection.create(transaction.doc, caret));
+		editor.view.dispatch(transaction);
+		editor.commands.focus();
+	}
+
+	const InlineTagAutocomplete = Extension.create({
+		name: 'inlineTagAutocomplete',
+		addProseMirrorPlugins() {
+			return [
+				new Plugin({
+					key: new PluginKey('inlineTagAutocomplete'),
+					props: {
+						handleKeyDown: (_view, event) => {
+							if (event.isComposing || !inlineTagMenu) return false;
+							const count = inlineTagRowCount;
+							if (!count) return false;
+							if (event.key === 'ArrowDown') {
+								event.preventDefault();
+								inlineTagSelectedIndex = (inlineTagSelectedIndex + 1) % count;
+								return true;
+							}
+							if (event.key === 'ArrowUp') {
+								event.preventDefault();
+								inlineTagSelectedIndex = (inlineTagSelectedIndex - 1 + count) % count;
+								return true;
+							}
+							if (event.key === 'Enter' || event.key === 'Tab') {
+								event.preventDefault();
+								const tag = inlineTagSelectedIndex >= inlineTagSuggestions.length
+									? inlineTagCreateName
+									: inlineTagSuggestions[inlineTagSelectedIndex]?.tag ?? inlineTagSuggestions[0]?.tag;
+								if (tag) selectInlineTagSuggestion(tag);
+								return true;
+							}
+							if (event.key === 'Escape') {
+								event.preventDefault();
+								closeInlineTagMenu();
+								return true;
+							}
+							return false;
+						},
+						handleTextInput: (view, from, _to, text) => {
+							const charBefore = from > 0 ? view.state.doc.textBetween(from - 1, from) : '';
+							if (text === '#') inlineTagTypedByUser = true;
+							else if (text === '[' && (charBefore === '#' || charBefore === '[')) {
+								inlineTagTypedByUser = true;
+							} else if (text === '/' && view.state.doc.textBetween(Math.max(0, from - 5), from) === '[[tag') {
+								inlineTagTypedByUser = true;
+							}
+							return false;
+						},
+					},
+				}),
+			];
+		},
+	});
+
+	$effect(() => {
+		$sourceMode;
+		$readOnly;
+		$activeNotePath;
+		closeInlineTagMenu();
+	});
+
+	$effect(() => {
+		if (editorReady && $appConfig?.active_vault && $tags.length === 0) {
+			void ensureInlineTagCatalog();
+		}
 	});
 
 	// ── Wiki-links ──
@@ -3517,7 +3802,7 @@
 		// Match [[ — also allow exactly one trailing ] so the menu stays open after
 		// the first ] of ]] is typed, letting handleTextInput catch the closing ]]
 		const match = textBefore.match(/\[\[([^\]]*)\]?$/);
-		if (!match) {
+		if (!match || match[1].startsWith('tag/')) {
 			closeWikiLinkMenu();
 			return;
 		}
@@ -4049,7 +4334,13 @@
 			}).then((current) => {
 				if (isCurrentSaveAttempt(origin, attempt)) saveError = null;
 				if (!current || !isOriginCurrent(origin, true)) return false;
-				if (savedContent) $activeNote = savedContent;
+				if (savedContent) {
+					const previousInlineTags = $activeNote?.inline_tags ?? [];
+					$activeNote = savedContent;
+					if (!sameTagSet(previousInlineTags, savedContent.inline_tags ?? [])) {
+						onInlineTagsChanged?.(path, savedContent.inline_tags ?? []);
+					}
+				}
 				$editorDirty = false;
 				if (savedContent) {
 					// The save may have rewritten the body on disk (recurring-task
@@ -4515,6 +4806,7 @@
 		textContextMenu = null;
 		closeSlashMenu();
 		closeWikiLinkMenu();
+		closeInlineTagMenu();
 		closeTaskMetaMenu();
 		taskDuePicker = null;
 		codeLangDropdown = null;
@@ -6025,6 +6317,7 @@
 		mathObserver = null;
 		editorReady = false;
 		closeSlashMenu();
+		closeInlineTagMenu();
 	}
 
 	function createEditor(content: string) {
@@ -6191,6 +6484,8 @@
 					TargetRevealExtension,
 					ColorSwatch,
 				TaskMetaDim,
+				InlineTagDecorations,
+				InlineTagAutocomplete,
 				...($appConfig?.enable_wiki_links ? [WikiLink, WikiLinkAutocomplete] : []),
 			],
 			content: html,
@@ -6328,6 +6623,7 @@
 				// On mobile, only check menus when they're already open or user just typed trigger char
 				if (!isMobile || slashMenu || slashTypedByUser) updateSlashMenu();
 				if (!isMobile || wikiLinkMenu || wikiLinkTypedByUser) updateWikiLinkMenu();
+				if (!isMobile || inlineTagMenu || inlineTagTypedByUser || inlineTagSuppressAt !== null) updateInlineTagMenu();
 				if (!isMobile || taskMetaMenu || taskMetaTypedByUser) updateTaskMetaMenu();
 				// Detect when cursor leaves a wiki-link mark and trigger rename check
 				if ($appConfig?.enable_wiki_links && editor) {
@@ -9035,17 +9331,17 @@
 				{/if}
 			</span>
 			<span class="meta-divider">·</span>
-			{#if onShowTag && $activeNote.meta.tags?.length > 0}
+			{#if onShowTag && activeNoteTags.length > 0}
 				<!-- Each tag leads to its notes; the tag button in the header edits them. -->
 				<span class="note-tags-trigger" class:search-target-meta={searchTagsReveal}>
-					{#each $activeNote.meta.tags as tag, i (tagIterationKey(tag, i))}
+					{#each activeNoteTags as tag, i (tagIterationKey(tag, i))}
 						<button type="button" class="note-tag-link" onclick={() => onShowTag(tag)} title={$ui("ui.show_notes_tagged", { value0: tag })}><TagLabel name={tag} size={11} tone="muted" /></button>
 					{/each}
 				</span>
 			{:else}
 				<button class="note-tags-trigger" class:search-target-meta={searchTagsReveal} onclick={toggleTagMenu} title={$ui("ui.edit_tags")}>
-					{#if $activeNote.meta.tags?.length > 0}
-						{#each $activeNote.meta.tags as tag, i (tagIterationKey(tag, i))}<TagLabel name={tag} size={11} tone="muted" />{/each}
+					{#if activeNoteTags.length > 0}
+						{#each activeNoteTags as tag, i (tagIterationKey(tag, i))}<TagLabel name={tag} size={11} tone="muted" />{/each}
 					{:else}
 						<span class="note-tags-add">{$ui("ui.tags")}</span>
 					{/if}
@@ -9292,11 +9588,11 @@
 							<span class="info-value info-value-path" title={noteFolder}>{noteFolder}</span>
 						</div>
 						{/if}
-						{#if $activeNote.meta.tags?.length > 0}
+						{#if activeNoteTags.length > 0}
 						<div class="info-row info-row-tags">
 							<span class="info-key">{$ui("ui.tags_848eed")}</span>
 							<span class="info-value info-tags">
-								{#each $activeNote.meta.tags as tag, i (tagIterationKey(tag, i))}
+								{#each activeNoteTags as tag, i (tagIterationKey(tag, i))}
 									<TagLabel name={tag} size={11} tone="muted" />
 								{/each}
 							</span>
@@ -10097,6 +10393,22 @@
 			onchange={(e) => applyTaskDue((e.currentTarget as HTMLInputElement).value)}
 			onkeydown={(e) => { if (e.key === 'Escape') { taskDuePicker = null; editor?.commands.focus(); } }}
 		/>
+	</div>
+{/if}
+
+{#if inlineTagMenu && inlineTagRowCount > 0}
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="wiki-link-overlay" onclick={(e) => closeFromOverlay(e, closeInlineTagMenu)} onkeydown={(e) => closeOnEscape(e, closeInlineTagMenu)}>
+		<div class="wiki-link-menu inline-tag-menu" style="left: {inlineTagMenu.x}px; top: {inlineTagMenu.y}px">
+			<InlineTagSuggestionList
+				items={inlineTagSuggestions}
+				selectedIndex={inlineTagSelectedIndex}
+				createTag={inlineTagCreateName}
+				onhover={(index) => { inlineTagSelectedIndex = index; }}
+				onselect={(tag) => selectInlineTagSuggestion(tag)}
+				oncreate={() => { if (inlineTagCreateName) selectInlineTagSuggestion(inlineTagCreateName); }}
+			/>
+		</div>
 	</div>
 {/if}
 
@@ -13960,6 +14272,19 @@
 		text-decoration: underline dashed;
 	}
 
+	/* Inline body tags */
+	:global(.tiptap-wrapper .tiptap .inline-tag) {
+		color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 12%, transparent);
+		border-radius: 3px;
+		padding: 0 1px;
+		cursor: pointer;
+	}
+
+	:global(.tiptap-wrapper .tiptap .inline-tag:hover) {
+		background: color-mix(in srgb, var(--accent) 22%, transparent);
+	}
+
 	.wiki-link-overlay {
 		position: fixed;
 		inset: 0;
@@ -13977,6 +14302,11 @@
 		overflow-y: auto;
 		padding: 4px;
 		z-index: 1601;
+	}
+
+	.inline-tag-menu {
+		width: 230px;
+		max-height: 280px;
 	}
 
 	.wiki-link-disambig-header {

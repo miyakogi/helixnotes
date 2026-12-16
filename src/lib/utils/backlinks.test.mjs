@@ -79,6 +79,11 @@ test('finds only wiki-link matches in source text', () => {
   assert.equal(text.slice(matches[2].from, matches[2].to), 'same');
 });
 
+test('ignores Capacities tag references when finding backlink links', () => {
+  assert.deepEqual(findSourceWikiLinkMatches('[[tag/Linux Kernel]] and [[Linux Kernel]]', 'tag/Linux Kernel'), []);
+  assert.equal(findSourceWikiLinkMatches('[[tag/Linux Kernel]] and [[Linux Kernel]]', 'Linux Kernel').length, 1);
+});
+
 test('breaks a context tie with the occurrence index', () => {
   const candidates = [
     { from: 1, to: 2, beforeText: 'same', afterText: 'context' },

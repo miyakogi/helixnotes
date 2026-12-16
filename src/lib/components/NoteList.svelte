@@ -46,6 +46,7 @@
 	import { encodeNoteDragPaths } from '$lib/utils/note-drag';
 	import { tagIterationKey } from '$lib/utils/tag-styles';
 	import { updateNoteList } from '$lib/utils/note-list-updates';
+	import { noteHasTag, noteTags } from '$lib/utils/note-tags';
 	import { buildNoteListRows, noteListOffsets, noteListWindow, noteListRevealScrollTop } from '$lib/utils/note-list-window';
 	import { beginNoteNavigation, isCurrentNoteNavigation, cancelNoteNavigation } from '$lib/utils/note-navigation';
 	import type { NoteEntry, NoteMeta, TrashNotebookEntry, SortMode, TaskItem } from '$lib/types';
@@ -542,7 +543,7 @@
 				list = await getQuickAccess(ownerVault!);
 			} else if (mode === 'tag' && tag) {
 				allNotes = noteCache.get('all') ?? await getNotes(null);
-				list = allNotes.filter((note) => note.meta.tags.includes(tag));
+				list = allNotes.filter((note) => noteHasTag(note, tag));
 			} else {
 				list = await getNotes(mode === 'notebook' ? notebookPath : null);
 			}
@@ -1665,9 +1666,9 @@
 								{#if showDates}<span class="note-date" title={$ui("ui.created_modified", { value0: formatDate(note.meta.created, $locale), value1: formatDate(note.meta.modified, $locale) })}>{formatRelativeTime($sortMode === 'created' ? note.meta.created : note.meta.modified, $locale)}</span>{/if}
 							</span>
 							{/if}
-							{#if note.meta.tags.length > 0}
+							{#if noteTags(note).length > 0}
 								<span class="note-tags">
-									{#each note.meta.tags.slice(0, 3) as tag, i (tagIterationKey(tag, i))}
+									{#each noteTags(note).slice(0, 3) as tag, i (tagIterationKey(tag, i))}
 										<TagLabel name={tag} size={10} tone="accent" />
 									{/each}
 								</span>

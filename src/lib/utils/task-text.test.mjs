@@ -22,4 +22,5 @@ test('text without a complete wiki-link is left as written', () => {
 
 test('a stray opening does not swallow a later link', () => {
   assert.deepEqual(taskTextParts('[[ [[Note]]'), [plain('[[ '), link('Note')]);
+  assert.deepEqual(taskTextParts('[[tag/Linux Kernel]]'), [plain('[[tag/Linux Kernel]]')]);
 });
