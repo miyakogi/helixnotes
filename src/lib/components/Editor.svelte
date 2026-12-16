@@ -31,7 +31,7 @@
 	import { Extension, Node as TiptapNode, Mark as TiptapMark, mergeAttributes } from '@tiptap/core';
 	import { Plugin, PluginKey, EditorState, Selection, TextSelection } from '@tiptap/pm/state';
 	import { Decoration, DecorationSet } from '@tiptap/pm/view';
-	import { DOMParser as PMDOMParser, DOMSerializer, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model';
+	import { DOMParser as PMDOMParser, DOMSerializer, Slice, type MarkType, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 	import { convertFileSrc } from '@tauri-apps/api/core';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { readFile } from '@tauri-apps/plugin-fs';
@@ -159,6 +159,28 @@
 		name: 'progressiveLoadGuard',
 		addProseMirrorPlugins() {
 			return [new Plugin({ key: new PluginKey('progressiveLoadGuard'), filterTransaction: (tr) => !(progressiveLoad && tr.docChanged) })];
+		},
+	});
+	// Backspace-deleting all text of a link can leave its inclusive content mark
+	// in storedMarks even though no marked text remains. Clear those stale marks
+	// so typing and Ctrl+K treat the position as plain text.
+	const StaleLinkMarks = Extension.create({
+		name: 'staleLinkMarks',
+		addProseMirrorPlugins() {
+			return [new Plugin({
+				key: new PluginKey('staleLinkMarks'),
+				appendTransaction(transactions, _oldState, newState) {
+					if (!transactions.some((tr) => tr.docChanged)) return null;
+					const { selection, storedMarks } = newState;
+					if (!storedMarks || !selection.empty) return null;
+					const cleaned = storedMarks.filter((mark) => {
+						if (mark.type.name !== 'link' && mark.type.name !== 'wikiLink') return true;
+						return !!getMarkRange(selection.$from, mark.type);
+					});
+					if (cleaned.length === storedMarks.length) return null;
+					return newState.tr.setStoredMarks(cleaned);
+				},
+			})];
 		},
 	});
 	function hasInlineCode(node: ProseMirrorNode): boolean {
@@ -5774,6 +5796,7 @@
 				CopyLineSpacing,
 				MixedListShortcuts,
 				ProgressiveLoadGuard,
+				StaleLinkMarks,
 				EditorStarterKit.configure({ code: { HTMLAttributes: { style: 'white-space: pre-wrap' } }, codeBlock: false, link: false, underline: false }),
 				FocusedPlaceholder,
 				TaskList,
@@ -6122,26 +6145,41 @@
 	export function addLinkFromToolbar() {
 		if (!editor) return;
 		const state = editor.state;
-		const wikiSupported = !!editor.schema.marks.wikiLink && !!$appConfig?.enable_wiki_links;
-		const wikiActive = wikiSupported && editor.isActive('wikiLink');
-		const linkActive = !wikiActive && editor.isActive('link');
-		// Editing an existing link targets its full range without changing the
-		// current selection until the modal confirms (so Cancel/is unchanged keeps it).
-		let from = state.selection.from;
-		let to = state.selection.to;
-		if (wikiActive || linkActive) {
-			const markType = state.schema.marks[wikiActive ? 'wikiLink' : 'link'];
-			const range = markType ? getMarkRange(state.selection.$from, markType) : null;
-			if (range && range.from <= from && range.to >= to) {
-				from = range.from;
-				to = range.to;
-			}
-		}
+		const wikiMarkType = state.schema.marks.wikiLink;
+		const linkMarkType = state.schema.marks.link;
+		const markRangeFor = (markType: MarkType | undefined) => {
+			if (!markType) return null;
+			const range = getMarkRange(state.selection.$from, markType);
+			return range && range.from <= state.selection.from && range.to >= state.selection.to ? range : null;
+		};
+		const attrsInRange = (markType: MarkType | undefined, range: { from: number; to: number } | null): Record<string, any> | null => {
+			if (!markType || !range) return null;
+			let found: Record<string, any> | null = null;
+			state.doc.nodesBetween(range.from, range.to, (node) => {
+				if (found) return false;
+				if (!node.isText) return;
+				const mark = markType.isInSet(node.marks);
+				if (mark) {
+					found = mark.attrs as Record<string, any>;
+					return false;
+				}
+			});
+			return found as Record<string, any> | null;
+		};
+		const wikiSupported = !!wikiMarkType && !!$appConfig?.enable_wiki_links;
+		// Use the document's real mark range, not storedMarks, which can be stale
+		// after deleting all text of a link with Backspace.
+		const wikiRange = wikiSupported ? markRangeFor(wikiMarkType) : null;
+		const linkRange = !wikiRange ? markRangeFor(linkMarkType) : null;
+		const wikiActive = !!wikiRange;
+		const linkActive = !!linkRange;
+		const from = wikiRange?.from ?? linkRange?.from ?? state.selection.from;
+		const to = wikiRange?.to ?? linkRange?.to ?? state.selection.to;
 		linkSelectionFrom = from;
 		linkSelectionTo = to;
 		linkModalDisplayText = '';
 		if (wikiActive) {
-			const attrs = editor.getAttributes('wikiLink');
+			const attrs: Record<string, any> = attrsInRange(wikiMarkType, wikiRange) ?? {};
 			linkModalMode = 'wiki';
 			linkModalOriginalTitle = typeof attrs.title === 'string' ? attrs.title : '';
 			linkModalOriginalAliased = attrs.aliased === true;
@@ -6150,7 +6188,7 @@
 			linkModalMode = linkActive ? 'link' : 'new';
 			linkModalOriginalTitle = '';
 			linkModalOriginalAliased = false;
-			const previousUrl = editor.getAttributes('link').href || '';
+			const previousUrl = linkActive ? String(attrsInRange(linkMarkType, linkRange)?.href ?? '') : '';
 			linkModalUrl = decodeURIComponent(previousUrl);
 		}
 		linkSuggestIndex = 0;
