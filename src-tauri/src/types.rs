@@ -199,6 +199,10 @@ pub struct AppConfig {
     pub smooth_scrolling: bool,
     #[serde(default)]
     pub task_due_notifications: bool,
+    #[serde(default)]
+    pub task_overdue_notifications: bool,
+    #[serde(default = "default_task_overdue_notification_time")]
+    pub task_overdue_notification_time: String,
     #[serde(default, deserialize_with = "lenient_option")]
     pub toolbar_layout: Option<ToolbarLayout>,
     #[serde(default)]
@@ -375,6 +379,10 @@ fn default_system_dark_theme() -> String {
     "dark".to_string()
 }
 
+fn default_task_overdue_notification_time() -> String {
+    "09:00".to_string()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -391,6 +399,8 @@ impl Default for AppConfig {
             scroll_to_change_font_size: true,
             smooth_scrolling: true,
             task_due_notifications: false,
+            task_overdue_notifications: false,
+            task_overdue_notification_time: default_task_overdue_notification_time(),
             toolbar_layout: None,
             font_family: None,
             line_height: None,
@@ -795,6 +805,22 @@ mod startup_view_tests {
         let config: AppConfig = serde_json::from_value(value).unwrap();
 
         assert!(!config.task_due_notifications);
+    }
+
+    #[test]
+    fn task_overdue_notifications_default_to_off_and_0900_for_existing_configs() {
+        let config = AppConfig::default();
+        assert!(!config.task_overdue_notifications);
+        assert_eq!(config.task_overdue_notification_time, "09:00");
+
+        let mut value = serde_json::to_value(config).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("task_overdue_notifications");
+        object.remove("task_overdue_notification_time");
+        let config: AppConfig = serde_json::from_value(value).unwrap();
+
+        assert!(!config.task_overdue_notifications);
+        assert_eq!(config.task_overdue_notification_time, "09:00");
     }
 
     #[test]

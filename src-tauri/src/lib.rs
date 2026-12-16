@@ -222,6 +222,7 @@ pub fn run() {
             commands::set_scroll_to_change_font_size,
             commands::set_smooth_scrolling,
             commands::set_task_due_notifications,
+            commands::set_task_overdue_notifications,
             commands::set_toolbar_layout,
             commands::set_font_family,
             commands::set_line_height,

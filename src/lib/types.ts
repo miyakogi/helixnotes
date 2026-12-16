@@ -126,6 +126,8 @@ export interface AppConfig {
   scroll_to_change_font_size: boolean;
   smooth_scrolling: boolean;
   task_due_notifications: boolean;
+  task_overdue_notifications: boolean;
+  task_overdue_notification_time: string;
   toolbar_layout: ToolbarLayout | null;
   font_family: string | null;
   line_height: number | null;

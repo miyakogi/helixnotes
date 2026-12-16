@@ -148,3 +148,54 @@ export function matchesTaskDueFilter(
 		? taskDueDateKey(due) === today
 		: isTaskDueOverdue(due, today, completed, now);
 }
+
+export const DEFAULT_TASK_OVERDUE_NOTIFICATION_TIME = '09:00';
+export const TASK_OVERDUE_NOTIFICATION_LIMIT = 5;
+const NOTIFICATION_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** Minutes since local midnight for an HH:MM setting, falling back to the default time. */
+function overdueNotificationMinutes(time: string): number {
+	const match = NOTIFICATION_TIME_RE.exec(time);
+	if (match) return Number(match[1]) * 60 + Number(match[2]);
+	const fallback = NOTIFICATION_TIME_RE.exec(DEFAULT_TASK_OVERDUE_NOTIFICATION_TIME)!;
+	return Number(fallback[1]) * 60 + Number(fallback[2]);
+}
+
+/**
+ * Daily overdue notifications fire on the first check at or after the configured
+ * local time, once per calendar day. `lastSentDate` is the day already evaluated.
+ */
+export function shouldSendDailyOverdueNotification(
+	time: string,
+	now: Date,
+	lastSentDate: string | null,
+): boolean {
+	const today = formatLocalDate(now);
+	if (today === lastSentDate) return false;
+	const nowMinutes = now.getHours() * 60 + now.getMinutes();
+	return nowMinutes >= overdueNotificationMinutes(time);
+}
+
+/** Open tasks past due, ordered from the longest overdue to the most recent. */
+export function collectOverdueTasks<T extends DueNotificationTask>(
+	tasks: readonly T[],
+	today: string,
+	now: Date,
+): T[] {
+	return tasks
+		.filter((task) => isTaskDueOverdue(task.due, today, task.completed, now))
+		.sort((a, b) => {
+			const dueDiff = taskDueSortValue(a.due) - taskDueSortValue(b.due);
+			if (dueDiff) return dueDiff;
+			const noteDiff = a.note_title.localeCompare(b.note_title);
+			return noteDiff || a.text.localeCompare(b.text);
+		});
+}
+
+export function summarizeOverdueTasks<T>(tasks: readonly T[], limit = TASK_OVERDUE_NOTIFICATION_LIMIT): {
+	shown: T[];
+	remaining: number;
+} {
+	const shown = tasks.slice(0, limit);
+	return { shown, remaining: Math.max(0, tasks.length - shown.length) };
+}

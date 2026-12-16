@@ -106,6 +106,10 @@ export async function setTaskDueNotifications(enabled: boolean): Promise<void> {
   return invoke("set_task_due_notifications", { enabled });
 }
 
+export async function setTaskOverdueNotifications(enabled: boolean, time: string): Promise<void> {
+  return invoke("set_task_overdue_notifications", { enabled, time });
+}
+
 export async function setToolbarLayout(layout: ToolbarLayout | null): Promise<void> {
   return invoke("set_toolbar_layout", { layout });
 }

@@ -11,6 +11,9 @@ import {
 	collectDueTaskNotifications,
 	moveTaskDueToDate,
 	TASK_DUE_DECORATION_RE,
+	shouldSendDailyOverdueNotification,
+	collectOverdueTasks,
+	summarizeOverdueTasks,
 } from './task-filter.ts';
 import { formatLocalDate } from './time.ts';
 
@@ -148,4 +151,39 @@ test('moving a due to another day keeps the datetime time suffix', () => {
 test('task date keys use the local calendar rather than a locale-specific display string', () => {
   assert.equal(formatLocalDate(new Date(2026, 11, 31, 23, 59)), '2026-12-31');
   assert.equal(formatLocalDate(new Date(2027, 0, 1, 0, 0)), '2027-01-01');
+});
+
+test('daily overdue notifications wait for the configured local time and fire once per day', () => {
+	const morning = new Date(2027, 0, 1, 8, 59);
+	const atTime = new Date(2027, 0, 1, 9, 0);
+	const later = new Date(2027, 0, 1, 23, 30);
+	assert.equal(shouldSendDailyOverdueNotification('09:00', morning, null), false);
+	assert.equal(shouldSendDailyOverdueNotification('09:00', atTime, null), true);
+	assert.equal(shouldSendDailyOverdueNotification('09:00', later, null), true);
+	assert.equal(shouldSendDailyOverdueNotification('09:00', later, '2027-01-01'), false);
+	assert.equal(shouldSendDailyOverdueNotification('09:00', new Date(2027, 0, 2, 9, 0), '2027-01-01'), true);
+	assert.equal(shouldSendDailyOverdueNotification('bad', atTime, null), true);
+});
+
+test('overdue task collection keeps only open past-due tasks in due order', () => {
+	const now = new Date(2027, 0, 2, 12, 0);
+	const today = '2027-01-02';
+	const task = (overrides) => ({
+		note_path: 'A.md', note_title: 'A', line: 1, text: 'Task', completed: false,
+		due: '2027-01-01T10:00', ...overrides,
+	});
+	const tasks = [
+		task({ text: 'later today', due: '2027-01-02T11:00' }),
+		task({ text: 'today future', due: '2027-01-02T13:00' }),
+		task({ text: 'done', due: '2027-01-01', completed: true }),
+		task({ text: 'yesterday date', due: '2027-01-01', note_title: 'B' }),
+		task({ text: 'old datetime', due: '2026-12-31T10:00' }),
+		task({ text: 'no due', due: null }),
+	];
+	assert.deepEqual(collectOverdueTasks(tasks, today, now).map((t) => t.text), [
+		'old datetime', 'yesterday date', 'later today',
+	]);
+	const summary = summarizeOverdueTasks(['a', 'b', 'c', 'd', 'e', 'f'], 5);
+	assert.deepEqual(summary, { shown: ['a', 'b', 'c', 'd', 'e'], remaining: 1 });
+	assert.deepEqual(summarizeOverdueTasks(['a'], 5), { shown: ['a'], remaining: 0 });
 });

@@ -811,6 +811,45 @@ pub fn set_task_due_notifications(
         .map_err(|e| e.to_string())
 }
 
+fn is_valid_task_overdue_notification_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 5
+        && bytes[2] == b':'
+        && bytes[..2].iter().all(u8::is_ascii_digit)
+        && bytes[3..].iter().all(u8::is_ascii_digit)
+        && value[..2].parse::<u8>().is_ok_and(|hour| hour < 24)
+        && value[3..].parse::<u8>().is_ok_and(|minute| minute < 60)
+}
+
+#[derive(Clone, serde::Serialize)]
+struct TaskOverdueNotificationSettings {
+    enabled: bool,
+    time: String,
+}
+
+#[tauri::command]
+pub fn set_task_overdue_notifications(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+    time: String,
+) -> Result<(), String> {
+    if !is_valid_task_overdue_notification_time(&time) {
+        return Err("Invalid notification time".to_string());
+    }
+    let mut config = state.config.lock().map_err(|e| e.to_string())?;
+    config.task_overdue_notifications = enabled;
+    config.task_overdue_notification_time = time.clone();
+    save_app_config(&config)?;
+    drop(config);
+
+    app.emit(
+        "task-overdue-notifications-changed",
+        TaskOverdueNotificationSettings { enabled, time },
+    )
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn set_toolbar_layout(
     app: AppHandle,
@@ -7534,5 +7573,16 @@ mod mutation_order_tests {
         let raw = std::fs::read_to_string(&trash.notes[0].path).unwrap();
         let (_, content) = crate::vault::frontmatter::parse_note(&raw, "Note.md");
         assert_eq!(content, "# Note\n\nLatest text before trash");
+    }
+
+    #[test]
+    fn overdue_notification_time_validation_accepts_only_hh_mm() {
+        assert!(is_valid_task_overdue_notification_time("00:00"));
+        assert!(is_valid_task_overdue_notification_time("23:59"));
+        assert!(!is_valid_task_overdue_notification_time("24:00"));
+        assert!(!is_valid_task_overdue_notification_time("09:60"));
+        assert!(!is_valid_task_overdue_notification_time("9:00"));
+        assert!(!is_valid_task_overdue_notification_time("09:00:00"));
+        assert!(!is_valid_task_overdue_notification_time("ab:cd"));
     }
 }

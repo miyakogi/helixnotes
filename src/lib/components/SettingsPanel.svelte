@@ -10,7 +10,7 @@
 	import { setNewNoteEditorMode, setTypewriterScrolling, setSpellcheck } from '$lib/api';
 	import AiModelPicker from './AiModelPicker.svelte';
 	import { showSettings, syncState, theme, resolvedTheme, appConfig, platformIsMobile, activeVaultConfig, updateAvailable as globalUpdateAvailable, updateObj as globalUpdateObj, installType, settingsTab, vaultReady, androidApkUrl, checkForUpdateMobile, notebookSortMode, isManagedInstall, customThemes } from '$lib/stores/app';
-	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setSmoothScrolling, setTaskDueNotifications, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
+	import { setTheme, setSystemThemes, setAccentColor, setFontSize, setScrollToChangeFontSize, setSmoothScrolling, setTaskDueNotifications, setTaskOverdueNotifications, setFontFamily, setLineHeight, setUiScale, setContentWidth, setGeneralSettings, importObsidian, createBackup, listBackups, restoreBackup, deleteBackup, setBackupSettings, setAiSettings, testAiConnection, setSyncSettings, testSyncConnection, syncNow, saveCustomTheme, deleteCustomTheme, exportCustomTheme, importCustomThemes, getVaultStats, findOrphanedAttachments, trashOrphanedAttachments } from '$lib/api';
 	import { darkThemes, isMobile, isAndroid } from '$lib/platform';
 	import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 	import { listen } from '@tauri-apps/api/event';
@@ -717,6 +717,8 @@
 	let scrollToChangeFontSize = $state($appConfig?.scroll_to_change_font_size ?? true);
 	let smoothScrolling = $state($appConfig?.smooth_scrolling ?? true);
 	let taskDueNotifications = $state($appConfig?.task_due_notifications ?? false);
+	let taskOverdueNotifications = $state($appConfig?.task_overdue_notifications ?? false);
+	let taskOverdueNotificationTime = $state($appConfig?.task_overdue_notification_time ?? '09:00');
 	let activeFontFamily = $state($appConfig?.font_family ?? 'system');
 	let activeLineHeight = $state($appConfig?.line_height ?? 1.6);
 	let activeUiScale = $state($appConfig?.ui_scale ?? defaultUiScale);
@@ -1177,6 +1179,27 @@
 			.catch((e) => console.error('Failed to save task due notifications setting:', e));
 	}
 
+	function saveTaskOverdueNotifications() {
+		if ($appConfig) {
+			$appConfig.task_overdue_notifications = taskOverdueNotifications;
+			$appConfig.task_overdue_notification_time = taskOverdueNotificationTime;
+		}
+		setTaskOverdueNotifications(taskOverdueNotifications, taskOverdueNotificationTime)
+			.catch((e) => console.error('Failed to save overdue task notification setting:', e));
+	}
+
+	function toggleTaskOverdueNotifications() {
+		taskOverdueNotifications = !taskOverdueNotifications;
+		saveTaskOverdueNotifications();
+	}
+
+	function changeTaskOverdueNotificationTime(event: Event) {
+		const value = (event.currentTarget as HTMLInputElement).value;
+		if (!value) return;
+		taskOverdueNotificationTime = value;
+		saveTaskOverdueNotifications();
+	}
+
 	function applyFontSize(size: number) {
 		document.documentElement.style.setProperty('--editor-font-size', `${size}px`);
 	}
@@ -1273,6 +1296,8 @@
 		scrollToChangeFontSize = $appConfig?.scroll_to_change_font_size ?? true;
 		smoothScrolling = $appConfig?.smooth_scrolling ?? true;
 		taskDueNotifications = $appConfig?.task_due_notifications ?? false;
+		taskOverdueNotifications = $appConfig?.task_overdue_notifications ?? false;
+		taskOverdueNotificationTime = $appConfig?.task_overdue_notification_time ?? '09:00';
 		const savedSize = $appConfig?.font_size;
 		if (savedSize) {
 			activeFontSize = savedSize;
@@ -2174,6 +2199,29 @@
 											<span class="toggle-knob"></span>
 										</button>
 									</label>
+									<label class="setting-toggle">
+										<span class="setting-label">
+											<span class="setting-name">{$ui("ui.task_overdue_notifications")}</span>
+											<span class="setting-desc">{$ui("ui.task_overdue_notifications_desc")}</span>
+										</span>
+										<button class="toggle-switch" class:on={taskOverdueNotifications} role="switch" aria-checked={taskOverdueNotifications} aria-label={$ui("ui.task_overdue_notifications")} onclick={toggleTaskOverdueNotifications}>
+											<span class="toggle-knob"></span>
+										</button>
+									</label>
+									{#if taskOverdueNotifications}
+										<label class="setting-toggle">
+											<span class="setting-label">
+												<span class="setting-name">{$ui("ui.task_overdue_notification_time")}</span>
+											</span>
+											<input
+												class="setting-time-input"
+												type="time"
+												value={taskOverdueNotificationTime}
+												aria-label={$ui("ui.task_overdue_notification_time")}
+												onchange={changeTaskOverdueNotificationTime}
+											/>
+										</label>
+									{/if}
 								{/if}
 							</div>
 
@@ -3013,6 +3061,17 @@
 		font-size: 11px;
 		color: var(--text-tertiary);
 		line-height: 1.4;
+	}
+
+	.setting-time-input {
+		background: var(--bg-secondary);
+		border: 1px solid var(--border-color);
+		border-radius: 5px;
+		color: var(--text-primary);
+		font-family: inherit;
+		font-size: 12px;
+		padding: 4px 6px;
+		color-scheme: light dark;
 	}
 
 	.toggle-switch {

@@ -2,9 +2,18 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { tr } from '$lib/i18n';
 	import { appConfig, vaultReady, theme, activeNotePath, taskNow } from '$lib/stores/app';
-	import { getAppConfig, getDueTaskNotifications, openVault, restoreExternalVault, setFontSize } from '$lib/api';
+	import { getAppConfig, getDueTaskNotifications, getTasks, openVault, restoreExternalVault, setFontSize } from '$lib/api';
 	import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
-	import { collectDueTaskNotifications, formatTaskDue } from '$lib/utils/task-filter';
+	import {
+		DEFAULT_TASK_OVERDUE_NOTIFICATION_TIME,
+		collectDueTaskNotifications,
+		collectOverdueTasks,
+		formatTaskDue,
+		shouldSendDailyOverdueNotification,
+		summarizeOverdueTasks,
+	} from '$lib/utils/task-filter';
+	import { formatLocalDate } from '$lib/utils/time';
+	import type { TaskItem } from '$lib/types';
 	import { darkThemes, isIOS, isMobile } from '$lib/platform';
 	import { getWheelFontSizeAction } from '$lib/utils/editor-zoom';
 	import { DiscreteWheelAccumulator, findWheelScroller, isHorizontalWheelGesture, isTouchpadWheelDelta, normalizeWheelDeltaPx } from '$lib/utils/mouse-wheel-scroll';
@@ -29,6 +38,7 @@
 	let removeSmoothScrollingListener: (() => void) | null = null;
 	let removeTaskDueNotifications: (() => void) | null = null;
 	let removeTaskDueNotificationsListener: (() => void) | null = null;
+	let removeTaskOverdueNotificationsListener: (() => void) | null = null;
 	let startupRevealTimer: ReturnType<typeof setTimeout> | null = null;
 	let startupWindowRevealed = false;
 	let removeMcp: (() => void) | null = null;
@@ -157,35 +167,92 @@
 		};
 	}
 
-	function installTaskDueNotifications() {
+	const OVERDUE_NOTIFIED_DATE_KEY = 'helix-overdue-notified-date';
+
+	function readOverdueNotifiedDate(): string | null {
+		try {
+			return localStorage.getItem(OVERDUE_NOTIFIED_DATE_KEY);
+		} catch {
+			return null;
+		}
+	}
+
+	function markOverdueNotified(date: string) {
+		try {
+			localStorage.setItem(OVERDUE_NOTIFIED_DATE_KEY, date);
+		} catch {
+			// Without storage a daily notification may repeat after a restart.
+		}
+	}
+
+	function formatOverdueNotificationBody(tasks: TaskItem[]): string {
+		const { shown, remaining } = summarizeOverdueTasks(tasks);
+		const lines = shown.map((task) => `${task.text} — ${task.note_title} (${formatTaskDue(task.due)})`);
+		if (remaining > 0) lines.push(tr('ui.task_overdue_more', { value0: remaining }));
+		return lines.join('\n');
+	}
+
+	function installTaskNotifications() {
 		let lastCheck = Date.now();
 		let checking = false;
 		taskNow.set(lastCheck);
 		const check = async () => {
-			const now = Date.now();
+			const nowMs = Date.now();
+			const now = new Date(nowMs);
 			// TasksView derives overdue/today styling from this shared tick.
-			taskNow.set(now);
-			if (!$appConfig?.task_due_notifications) {
-				lastCheck = now;
+			taskNow.set(nowMs);
+			const dueEnabled = !!$appConfig?.task_due_notifications;
+			const today = formatLocalDate(now);
+			const overdueDue = !!$appConfig?.task_overdue_notifications
+				&& !!$appConfig?.active_vault
+				&& shouldSendDailyOverdueNotification(
+					$appConfig?.task_overdue_notification_time ?? DEFAULT_TASK_OVERDUE_NOTIFICATION_TIME,
+					now,
+					readOverdueNotifiedDate(),
+				);
+			if (!dueEnabled && !overdueDue) {
+				lastCheck = nowMs;
 				return;
 			}
 			if (checking) return;
 			checking = true;
 			try {
-				const tasks = await getDueTaskNotifications();
-				const dueTasks = collectDueTaskNotifications(tasks, lastCheck, now);
-				lastCheck = now;
-				if (!dueTasks.length) return;
-				if (!(await isPermissionGranted()) && (await requestPermission()) !== 'granted') return;
-				for (const task of dueTasks) {
-					sendNotification({
-						title: tr('ui.task_due'),
-						body: `${task.text} — ${task.note_title} (${formatTaskDue(task.due)})`,
-					});
+				let permission: boolean | null = null;
+				const hasPermission = async () => {
+					if (permission === null) {
+						permission = await isPermissionGranted() || (await requestPermission()) === 'granted';
+					}
+					return permission;
+				};
+				if (dueEnabled) {
+					const tasks = await getDueTaskNotifications();
+					const dueTasks = collectDueTaskNotifications(tasks, lastCheck, nowMs);
+					lastCheck = nowMs;
+					if (dueTasks.length && await hasPermission()) {
+						for (const task of dueTasks) {
+							sendNotification({
+								title: tr('ui.task_due'),
+								body: `${task.text} — ${task.note_title} (${formatTaskDue(task.due)})`,
+							});
+						}
+					}
+				} else {
+					lastCheck = nowMs;
+				}
+				if (overdueDue) {
+					const overdue = collectOverdueTasks(await getTasks(), today, now);
+					// Mark before asking permission so a denied prompt does not retry every 30 seconds.
+					markOverdueNotified(today);
+					if (overdue.length && await hasPermission()) {
+						sendNotification({
+							title: tr('ui.task_overdue'),
+							body: formatOverdueNotificationBody(overdue),
+						});
+					}
 				}
 			} catch (error) {
-				console.error('Failed to check task due notifications:', error);
-				lastCheck = now;
+				console.error('Failed to check task notifications:', error);
+				lastCheck = nowMs;
 			} finally {
 				checking = false;
 			}
@@ -298,6 +365,12 @@
 			removeTaskDueNotificationsListener = await listen<boolean>('task-due-notifications-changed', (event) => {
 				if ($appConfig) $appConfig.task_due_notifications = event.payload;
 			});
+			removeTaskOverdueNotificationsListener = await listen<{ enabled: boolean; time: string }>('task-overdue-notifications-changed', (event) => {
+				if ($appConfig) {
+					$appConfig.task_overdue_notifications = event.payload.enabled;
+					$appConfig.task_overdue_notification_time = event.payload.time;
+				}
+			});
 			$theme = config.theme || 'system';
 
 			// Apply theme immediately to prevent flash. Runs before the stores settle, so resolve
@@ -386,7 +459,7 @@
 			removeEditorZoomShortcuts = installEditorZoomShortcuts();
 			removeMouseWheel = installMouseWheelScrolling();
 			// Note windows share the app process; only the main window should scan and notify.
-			if (!noteWindowPath) removeTaskDueNotifications = installTaskDueNotifications();
+			if (!noteWindowPath) removeTaskDueNotifications = installTaskNotifications();
 
 			// Auto-open last vault if available
 			if (config.active_vault) {
@@ -439,6 +512,7 @@
 		removeScrollFontSizeListener?.();
 		removeSmoothScrollingListener?.();
 		removeTaskDueNotificationsListener?.();
+		removeTaskOverdueNotificationsListener?.();
 		if (fontSizeSaveTimer) clearTimeout(fontSizeSaveTimer);
 		if (startupRevealTimer) clearTimeout(startupRevealTimer);
 	});
