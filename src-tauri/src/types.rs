@@ -676,6 +676,7 @@ pub struct TaskItem {
     pub completed: bool,
     pub due: Option<String>,
     pub recur: Option<String>,
+    pub until: Option<String>,
     pub priority: Option<String>,
 }
 

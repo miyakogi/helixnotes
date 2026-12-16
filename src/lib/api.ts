@@ -604,6 +604,10 @@ export async function getTasks(notePath?: string): Promise<TaskItem[]> {
   return invoke("get_tasks", { notePath: notePath ?? null });
 }
 
+export async function getDueTaskNotifications(): Promise<TaskItem[]> {
+  return invoke("get_due_task_notifications");
+}
+
 export async function setTaskDone(
   vaultPath: string,
   notePath: string,
@@ -642,6 +646,16 @@ export async function setTaskRecur(
   recur: string | null,
 ): Promise<void> {
   return invoke("set_task_recur", { vaultPath, notePath, line, rawLine, recur });
+}
+
+export async function setTaskUntil(
+  vaultPath: string,
+  notePath: string,
+  line: number,
+  rawLine: string,
+  until: string | null,
+): Promise<void> {
+  return invoke("set_task_until", { vaultPath, notePath, line, rawLine, until });
 }
 
 // ── Sync (WebDAV) ──

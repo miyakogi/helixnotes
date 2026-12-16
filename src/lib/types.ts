@@ -330,5 +330,6 @@ export interface TaskItem {
   completed: boolean;
   due: string | null;
   recur: string | null;
+  until: string | null;
   priority: string | null;
 }
