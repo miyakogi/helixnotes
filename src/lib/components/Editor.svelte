@@ -4,7 +4,7 @@
 	import { aiImageCandidates, protectAiMedia, restoreAiMedia, type AiImageCandidate } from '$lib/utils/ai-media';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
-	import { Editor, getMarkRange } from '@tiptap/core';
+	import { Editor, InputRule, getMarkRange } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
 	import TaskList from '@tiptap/extension-task-list';
 	import TaskItem from '@tiptap/extension-task-item';
@@ -64,7 +64,7 @@
 	import { findDocumentMatches, findSourceMatches, closestSearchMatch, type NoteSearchMatch, replaceableMatches } from '$lib/editor/search';
 	import { keybindings, bindingToKeys } from '$lib/keybindings';
 	import { resolveSearchTarget, visibleSearchTarget } from '$lib/editor/search-target';
-	import { convertListNode, type MixedListName } from '$lib/editor/mixedLists';
+	import { convertListNode, convertTypedListItemToTask, type MixedListName } from '$lib/editor/mixedLists';
 	import { clearFormatting } from '$lib/editor/clearFormatting';
 	import { toolbarLabels, resolveToolbarLayout, groupToolbarButtons, moveToolbarButton, toolbarLayoutPreference, type ToolbarButtonId, type ToolbarArea, type ResolvedToolbarLayout } from '$lib/editor/toolbar';
 	import { buildCodeCopyDecorations, buildTaskMetaDecorations, focusedPlaceholderDecorations } from '$lib/editor/decorations';
@@ -140,6 +140,26 @@
 				'Mod-Shift-8': () => toggleBulletList(),
 				'Mod-Shift-9': () => toggleTaskList(),
 			};
+		},
+	});
+	const TaskListMarkdownInput = Extension.create({
+		name: 'taskListMarkdownInput',
+		addInputRules() {
+			return [
+				new InputRule({
+					find: /^[ \t]*\[([ xX]?)\][ \t]$/,
+					handler: ({ state, range, match }) => {
+						convertTypedListItemToTask(
+							state.schema,
+							state.doc,
+							state.tr,
+							range.from,
+							range.to,
+							(match[1] ?? '').toLowerCase() === 'x',
+						);
+					},
+				}),
+			];
 		},
 	});
 	// Word and email clients give copied <p> tags their own paragraph style (extra line and
@@ -5888,6 +5908,7 @@
 				FocusedPlaceholder,
 				TaskList,
 				TaskItem.extend(keepCodeWhitespace).configure({ nested: true }),
+				TaskListMarkdownInput,
 				AlwaysResizableTable.configure({ resizable: true }),
 				TableRow,
 				CustomTableCell,
