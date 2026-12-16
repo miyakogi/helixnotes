@@ -88,14 +88,7 @@ pub fn read(vault: &str) -> Result<Option<String>, String> {
     let Some(target) = path(vault, false)? else {
         return Ok(None);
     };
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    match options.open(target) {
+    match super::operations::open_without_following(&target) {
         Ok(file) => read_from(file).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Could not read daily template: {e}")),
@@ -266,6 +259,29 @@ mod tests {
         let vault = dir.path().to_str().unwrap();
         assert!(set(vault, Some(&"x".repeat(MAX_BYTES + 1)), None).is_err());
         assert!(!dir.path().join(RELATIVE_PATH).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn works_when_the_vault_is_reached_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let link = dir.path().join("link");
+        fs::create_dir(&real).unwrap();
+        symlink(&real, &link).unwrap();
+        let vault = link.to_str().unwrap();
+        assert_eq!(read(vault).unwrap(), None);
+        set(vault, Some("# {{title}}\n"), None).unwrap();
+        assert_eq!(read(vault).unwrap().as_deref(), Some("# {{title}}\n"));
+        let disabled = set(vault, None, Some("# {{title}}\n")).unwrap().unwrap();
+        assert!(!is_enabled(&disabled));
+        assert_eq!(read(vault).unwrap().as_deref(), Some(disabled.as_str()));
+        set(vault, Some("again"), Some(&disabled)).unwrap();
+        assert_eq!(
+            fs::read_to_string(real.join(RELATIVE_PATH)).unwrap(),
+            "again"
+        );
     }
 
     #[cfg(unix)]

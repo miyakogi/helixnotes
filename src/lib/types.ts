@@ -145,6 +145,7 @@ export interface AppConfig {
   hide_title_in_body: boolean;
   show_line_numbers: boolean;
   typewriter_scrolling: boolean;
+  spellcheck: boolean;
   show_link_arrows: boolean;
   show_all_notes: boolean;
   show_quick_access: boolean;
@@ -204,6 +205,7 @@ export interface VaultState {
   notebook_order?: Record<string, number>;
   note_order?: Record<string, number>;
   sort_mode?: string;
+  view_sort_modes?: Record<string, string>;
   group_notes_by_date?: boolean;
   last_view_mode?: string;
   last_notebook?: string | null;

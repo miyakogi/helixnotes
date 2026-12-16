@@ -365,26 +365,43 @@ function imageGrid(state: StateBlock, startLine: number, endLine: number, silent
   return true;
 }
 
-// Elements a note may hold as HTML. Anything else written in angle brackets is the user's text,
-// such as `List<String>`, and a browser would drop it without a trace.
+// Elements a note may hold as HTML: the ones the editor shows and whose text it keeps. Anything
+// else written in angle brackets is the user's text, such as `List<String>`, and a browser would
+// drop it without a trace. That includes real elements the editor has no use for: `<script>`,
+// `<style>`, `<title>`, `<textarea>`, `<object>`, `<select>` or `<template>` in a note are almost
+// always code written without a fence, and as HTML they hide or delete everything up to their
+// closing tag, or up to the end of the note when there is none (`List<object>`).
 const HTML_ELEMENTS = new Set((
-  'a abbr address area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code '
-  + 'col colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer '
-  + 'form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link '
-  + 'main map mark menu meta meter nav nobr noscript object ol optgroup option output p param picture pre progress q rp '
-  + 'rt ruby s samp script search section select slot small source span strike strong style sub summary sup svg math '
-  + 'table tbody td template textarea tfoot th thead time title tr track tt u ul var video wbr'
+  'a abbr address article aside b bdi bdo big blockquote br caption center cite code '
+  + 'col colgroup data dd del details dfn dir div dl dt em figcaption figure font footer '
+  + 'h1 h2 h3 h4 h5 h6 header hgroup hr i img ins kbd li '
+  + 'main mark menu nav nobr ol p picture pre q rp '
+  + 'rt ruby s samp search section small span strike strong sub summary sup '
+  + 'table tbody td tfoot th thead time tr tt u ul var wbr'
 ).split(' '));
-const HTML_PIECE = /<!--[\s\S]*?-->|<\/?([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?\/?>/g;
+// A comment, a processing instruction (`<?xml ... ?>`, `<?php`), a declaration (`<!DOCTYPE html>`,
+// CDATA) or a tag. The first two run to the end when they are not closed, as they do in a browser.
+const HTML_PIECE = /<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<![A-Za-z[][^>]*>|<\/?([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?\/?>/g;
+// Elements whose content is not HTML. Inside a block of real HTML they are kept whole as text.
+const RAW_TEXT_ELEMENT = /<(script|style|textarea|title|template|noscript|iframe|xmp)(?=[\s>/])[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
 
 /** Whether a tag or comment is shown as the text it is instead of being handed to the browser. */
 function isLiteralHtml(piece: string, tagName: string | undefined): boolean {
   // A comment would vanish on the first save; the empty one is the editor's own blank-line marker.
   if (piece.startsWith('<!--')) return piece.replace(/\s/g, '') !== '<!---->';
+  if (piece.startsWith('<!') || piece.startsWith('<?')) return true;
   return !!tagName && !HTML_ELEMENTS.has(tagName.toLowerCase());
 }
 
+/** Whether an HTML block is text from its first character: it opens with a piece shown as text. */
+function startsLiteral(content: string): boolean {
+  HTML_PIECE.lastIndex = 0;
+  const match = HTML_PIECE.exec(content);
+  return !!match && match.index === content.length - content.trimStart().length && isLiteralHtml(match[0], match[1]);
+}
+
 function literalHtml(state: { tokens: Token[]; md: MarkdownIt }): void {
+  const { escapeHtml } = state.md.utils;
   for (const token of state.tokens) {
     if (token.type === 'inline') {
       for (const child of token.children ?? []) {
@@ -394,18 +411,23 @@ function literalHtml(state: { tokens: Token[]; md: MarkdownIt }): void {
         if (match && match[0] === child.content && isLiteralHtml(match[0], match[1])) child.type = 'text';
       }
     } else if (token.type === 'html_block') {
-      let literal = false;
-      const content = token.content.replace(HTML_PIECE, (piece, tagName) => {
-        if (!isLiteralHtml(piece, tagName)) return piece;
-        literal = true;
-        return state.md.utils.escapeHtml(piece);
-      });
-      if (!literal) continue;
-      // Text without an element around it becomes a paragraph that keeps its lines.
-      token.content = content.startsWith('&lt;')
-        ? `<p>${content.trim().split('\n').map((line) => line.trimEnd()).join('<br>')}</p>\n` : content;
+      if (startsLiteral(token.content)) {
+        // Text without an element around it becomes a paragraph that keeps its lines. None of it
+        // is HTML, so that a save can write back every character (see `isLiteralHtmlBlock`).
+        token.content = `<p>${token.content.trim().split('\n').map((line) => escapeHtml(line.trimEnd())).join('<br>')}</p>\n`;
+        token.meta = { ...token.meta, helixLiteral: true };
+        continue;
+      }
+      token.content = token.content.replace(RAW_TEXT_ELEMENT, (piece) => escapeHtml(piece))
+        .replace(HTML_PIECE, (piece, tagName) => (isLiteralHtml(piece, tagName) ? escapeHtml(piece) : piece));
     }
   }
+}
+
+/** Whether `markdown` is read as one HTML block that is shown as plain text, line for line. */
+export function isLiteralHtmlBlock(md: MarkdownIt, markdown: string): boolean {
+  const tokens = md.parse(markdown, {});
+  return tokens.length === 1 && tokens[0].type === 'html_block' && tokens[0].meta?.helixLiteral === true;
 }
 
 export function createEditorMarkdownParser(): MarkdownIt {

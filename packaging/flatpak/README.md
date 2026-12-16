@@ -10,7 +10,7 @@ tray libraries.
 HelixNotes is distributed through ArkHost's signed Flatpak repository at
 `https://repo.arkhost.com/flatpak/`, served by Shiny. Install using
 [HelixNotes.flatpakref](https://repo.arkhost.com/flatpak/HelixNotes.flatpakref).
-The public catalog advertises version 1.3.8.
+The public catalog advertises version 1.3.9.
 
 The application ID is `com.helixnotes.HelixNotes`; the repository collection ID is
 `com.arkhost.Flatpak`. Keep both stable so installed applications receive future
@@ -134,9 +134,9 @@ build; it does not grant network access to the build sandbox.
 The store developer is Yuri Karamian. The Flatpak build overrides Tauri's
 identifier only for this package; native packages retain their existing ID.
 
-Version 1.3.8 is published in the ArkHost Flatpak repository with stable package
-metadata dated 2026-11-16. GitLab release tags and other platform channels are
-managed separately. The manifest pins the tested application revision `962f330`
+Version 1.3.9 is published in the ArkHost Flatpak repository with stable package
+metadata dated 2026-12-15. GitLab release tags and other platform channels are
+managed separately. The manifest pins the tested application revision `2afb683`
 and supplies the release MetaInfo as a separate, version-controlled source file.
 This keeps the application code identical to the tested packages while including
 the matching store metadata and refreshed offline dependencies.
@@ -166,7 +166,7 @@ The Flathub repository needs these files at its root:
 Desktop and icon files are installed from the pinned application source. The
 MetaInfo file is supplied separately by the manifest. Use the release's prepared
 submission patch as a complete set of inputs; it includes its referenced metadata
-file. The source pin identifies the tested 1.3.8 application code, not the later
+file. The source pin identifies the tested 1.3.9 application code, not the later
 packaging-only synchronization commit.
 
 Use a branch based on `flathub/flathub`'s `new-pr` branch. Preserve the upstream

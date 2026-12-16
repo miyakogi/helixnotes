@@ -131,6 +131,7 @@ export class SourceController {
 	private previewOptions: LivePreviewOptions = {};
 	private readOnly = false;
 	private numbers = false;
+	private spellcheck = false;
 	private placeholderText = 'Start writing...';
 	private accessibleLabel = 'Markdown source';
 	private extensions: Extension[];
@@ -175,7 +176,7 @@ export class SourceController {
 	private settings(): Extension[] {
 		return [EditorState.readOnly.of(this.readOnly), EditorView.editable.of(!this.readOnly),
 			placeholder(this.placeholderText),
-			EditorView.contentAttributes.of({ 'aria-label': this.accessibleLabel, tabindex: '0', spellcheck: 'false', autocapitalize: 'off' }),
+			EditorView.contentAttributes.of({ 'aria-label': this.accessibleLabel, tabindex: '0', spellcheck: this.spellcheck ? 'true' : 'false', autocapitalize: 'off' }),
 			this.numbers && !this.preview ? lineNumbers() : EditorView.lineWrapping];
 	}
 
@@ -203,6 +204,13 @@ export class SourceController {
 		if (readOnly === this.readOnly && numbers === this.numbers) return;
 		this.readOnly = readOnly;
 		this.numbers = numbers;
+		this.dispatch({ effects: this.configuration.reconfigure(this.settings()) });
+	}
+
+	/** The webview's own spell checker; off unless the user turns it on. */
+	setSpellcheck(enabled: boolean): void {
+		if (enabled === this.spellcheck) return;
+		this.spellcheck = enabled;
 		this.dispatch({ effects: this.configuration.reconfigure(this.settings()) });
 	}
 

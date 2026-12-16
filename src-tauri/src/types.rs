@@ -237,6 +237,8 @@ pub struct AppConfig {
     pub show_line_numbers: bool,
     #[serde(default)]
     pub typewriter_scrolling: bool,
+    #[serde(default)]
+    pub spellcheck: bool,
     #[serde(default = "default_true")]
     pub show_link_arrows: bool,
     #[serde(default = "default_true")]
@@ -408,6 +410,7 @@ impl Default for AppConfig {
             hide_title_in_body: false,
             show_line_numbers: false,
             typewriter_scrolling: false,
+            spellcheck: false,
             show_link_arrows: true,
             show_all_notes: true,
             show_quick_access: true,
@@ -480,6 +483,9 @@ pub struct VaultState {
     pub note_order: std::collections::HashMap<String, i32>,
     #[serde(default)]
     pub sort_mode: String,
+    /// Note sort remembered per view; a missing key means `sort_mode`.
+    #[serde(default)]
+    pub view_sort_modes: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub last_view_mode: String,
     #[serde(default)]
@@ -513,6 +519,7 @@ impl Default for VaultState {
             notebook_order: std::collections::HashMap::new(),
             note_order: std::collections::HashMap::new(),
             sort_mode: String::new(),
+            view_sort_modes: std::collections::HashMap::new(),
             last_view_mode: String::new(),
             last_notebook: None,
             last_tag: None,

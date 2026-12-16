@@ -29,8 +29,8 @@
 	import katex from 'katex';
 	import 'katex/dist/katex.min.css';
 	import { Extension, Node as TiptapNode, Mark as TiptapMark, mergeAttributes } from '@tiptap/core';
-	import { Plugin, PluginKey, EditorState, Selection, TextSelection } from '@tiptap/pm/state';
-	import { Decoration, DecorationSet } from '@tiptap/pm/view';
+	import { Plugin, PluginKey, EditorState, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
+	import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 	import { DOMParser as PMDOMParser, DOMSerializer, Slice, type MarkType, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 	import { convertFileSrc } from '@tauri-apps/api/core';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -71,7 +71,7 @@
 	import { escapeBlockStarts, serializeImage, serializeInlineMarkdownKeepingDollars, serializeCodeBlock, joinMarkdownBlocks, joinListItemBlocks, type ListItemBlock, type MarkdownBlock } from '$lib/editor/markdown';
 	import { restoreTitleHeading, stripTitleHeading, type HiddenTitleHeading } from '$lib/editor/titleVisibility';
 	import { documentHeadings, sourceHeadings, activeHeadingIndex, mapDocumentHeadings, mapSourceHeadings, type OutlineHeading } from '$lib/editor/outline';
-	import { createEditorMarkdownParser, resolveWikiLinkPath } from '$lib/editor/markdownParser';
+	import { createEditorMarkdownParser, isLiteralHtmlBlock, resolveWikiLinkPath } from '$lib/editor/markdownParser';
 	import { collectUnresolvedWikiLinkPaths } from '$lib/editor/wikiLinkPaths';
 	import { parseWikiLinkQuery, rankWikiNotes, wikiLinkCreateTitleFor, WIKI_LINK_SUGGESTION_LIMIT } from '$lib/editor/wikiLinkSuggest';
 	import WikiLinkSuggestionList from './WikiLinkSuggestionList.svelte';
@@ -249,6 +249,7 @@
 		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
 	});
 	const trashPreview = $derived(isTrashedNote($activeNotePath, $appConfig?.active_vault));
+	const spellcheck = $derived($appConfig?.spellcheck ?? false);
 	const typewriterScrolling = $derived($appConfig?.typewriter_scrolling ?? false);
 	let typewriterFrame = 0;
 	// CM retains an immutable document; edits never bind a full source string to Svelte.
@@ -266,9 +267,28 @@
 			scheduleOutlineActive();
 		}
 	}, { paste: handleFilePaste, drop: handleFileDrop, scroll: scheduleOutlineActive });
+	$effect(() => {
+		source.setSpellcheck(spellcheck);
+		// The rich editor reads its attributes again on a state update; no transaction is needed.
+		if (editorReady && editor && !editor.isDestroyed) editor.view.updateState(editor.state);
+	});
 	const sourceAssetContext = $derived(`${$activeNotePath ?? ''}|${currentNoteAssetRoot() ?? ''}`);
 	let loadedPath = '';
-	type NoteScrollPosition = { rich: number; source: number };
+	// Where each note was left this session (scroll and caret per editor surface), so reopening it
+	// puts the caret back too: the editor takes focus on open, so a caret left at the top would
+	// throw the next keystroke back to the start of a long note.
+	type NoteCaret = { anchor: number; head: number };
+	type NoteScrollPosition = { rich: number; source: number; richCaret?: NoteCaret; sourceCaret?: NoteCaret };
+
+	/**
+	 * Where the source text ends, ignoring trailing whitespace. Source carets are counted back from
+	 * here: depending on how the source view was filled, the text may or may not start with the
+	 * title heading and end with a newline, which would shift a caret counted from either raw end.
+	 */
+	function sourceContentEnd(doc: { length: number; sliceString(from: number, to?: number): string }): number {
+		const from = Math.max(0, doc.length - 1000);
+		return from + doc.sliceString(from).trimEnd().length;
+	}
 	const MAX_NOTE_SCROLL_POSITIONS = 200;
 	const noteScrollPositions = new Map<string, NoteScrollPosition>();
 	let pendingContent = $state<string | null>(null);
@@ -1625,6 +1645,14 @@
 		},
 	});
 
+	/** Replaces the callout at `pos` with the blocks inside it and puts the caret at their start. */
+	function unwrapCallout(view: EditorView, pos: number) {
+		const callout = view.state.doc.nodeAt(pos);
+		if (callout?.type.name !== 'callout') return;
+		const tr = view.state.tr.replaceWith(pos, pos + callout.nodeSize, callout.content);
+		view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1))).scrollIntoView());
+	}
+
 	const Callout = TiptapNode.create({
 		name: 'callout',
 		group: 'block',
@@ -1659,6 +1687,33 @@
 		},
 		renderHTML({ node, HTMLAttributes }) {
 			return ['div', mergeAttributes(HTMLAttributes, { class: 'callout', 'data-callout-group': calloutGroup(node.attrs.type) }), 0];
+		},
+		addKeyboardShortcuts() {
+			return {
+				Backspace: () => {
+					const { state, view } = this.editor;
+					const { empty, $anchor: anchor } = state.selection;
+					if (!empty || anchor.depth < 1 || anchor.parentOffset !== 0 || !anchor.parent.isTextblock) return false;
+					// At the very start of a callout: remove the callout and keep everything in it. The
+					// stock handler lifted out only the first block and left the rest in the callout.
+					const depth = anchor.depth - 1;
+					if (depth >= 1 && anchor.node(depth).type.name === 'callout' && anchor.index(depth) === 0) {
+						unwrapCallout(view, anchor.before(depth));
+						return true;
+					}
+					// Below a folded callout: the stock handler moved the line into the hidden body, where
+					// it vanished from view. Select the callout instead, so the next Backspace deletes it.
+					const blockStart = anchor.before();
+					const before = state.doc.resolve(blockStart).nodeBefore;
+					if (before?.type.name !== 'callout') return false;
+					const calloutPos = blockStart - before.nodeSize;
+					if (!(view.nodeDOM(calloutPos) as HTMLElement | null)?.classList.contains('is-folded')) return false;
+					const tr = state.tr;
+					if (anchor.parent.content.size === 0) tr.delete(blockStart, anchor.after());
+					view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, calloutPos)).scrollIntoView());
+					return true;
+				},
+			};
 		},
 		addNodeView() {
 			return ({ node, getPos, editor }) => {
@@ -1717,6 +1772,16 @@
 				titleInput.addEventListener('blur', commitTitle);
 				titleInput.addEventListener('keydown', (e) => {
 					if (e.key === 'Enter') { e.preventDefault(); commitTitle(); titleInput.blur(); editor.commands.focus(); }
+					// Backspace in an empty title removes the callout and keeps its text. Not while the key
+					// is held down, so that erasing a title does not take the callout with it.
+					if (e.key === 'Backspace' && !e.repeat && titleInput.value === '' && editor.isEditable && typeof getPos === 'function') {
+						const pos = getPos();
+						if (pos == null) return;
+						e.preventDefault();
+						titleDirty = false;
+						unwrapCallout(editor.view, pos);
+						editor.view.focus();
+					}
 				});
 
 				foldBtn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -1770,7 +1835,8 @@
 	 * The body of a collapsible section is isolating, so Backspace at its start did nothing and the
 	 * caret could never leave it: a section could not be removed from inside, least of all when
 	 * nothing sits above it. Backspace there now steps back into the summary, where the stock
-	 * handler deletes text and then unwraps the section; a section with nothing in it is removed.
+	 * handler deletes text and then unwraps the section; a section with nothing in it is removed,
+	 * from its body and from its summary alike.
 	 */
 	const DetailsWithBodyBackspace = Details.extend({
 		addKeyboardShortcuts() {
@@ -1781,20 +1847,25 @@
 					const { state, view } = this.editor;
 					const { empty, $anchor: anchor } = state.selection;
 					const depth = anchor.depth - 1;
-					if (empty && anchor.parentOffset === 0 && depth >= 1 && anchor.node(depth).type.name === 'detailsContent' && anchor.index(depth) === 0) {
-						const content = anchor.node(depth);
-						const details = anchor.node(depth - 1);
-						const detailsPos = anchor.before(depth - 1);
+					const atBodyStart = depth >= 1 && anchor.node(depth).type.name === 'detailsContent' && anchor.index(depth) === 0;
+					const inSummary = anchor.parent.type.name === 'detailsSummary';
+					if (empty && anchor.parentOffset === 0 && (atBodyStart || inSummary)) {
+						const detailsDepth = inSummary ? depth : depth - 1;
+						const details = anchor.node(detailsDepth);
+						const detailsPos = anchor.before(detailsDepth);
 						const summary = details.firstChild;
-						if (summary?.type.name === 'detailsSummary') {
+						const content = details.lastChild;
+						if (summary?.type.name === 'detailsSummary' && content?.type.name === 'detailsContent') {
 							const bodyEmpty = content.childCount === 1 && content.firstChild!.isTextblock && content.firstChild!.content.size === 0;
 							if (summary.content.size === 0 && bodyEmpty) {
 								const tr = state.tr.replaceWith(detailsPos, detailsPos + details.nodeSize, state.schema.nodes.paragraph.create());
 								view.dispatch(tr.setSelection(TextSelection.create(tr.doc, detailsPos + 1)).scrollIntoView());
-							} else {
-								view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, detailsPos + summary.nodeSize)).scrollIntoView());
+								return true;
 							}
-							return true;
+							if (atBodyStart) {
+								view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, detailsPos + summary.nodeSize)).scrollIntoView());
+								return true;
+							}
 						}
 					}
 					return parent.Backspace?.(props) ?? false;
@@ -4287,6 +4358,25 @@
 		});
 	}
 
+	/**
+	 * Put the keyboard in the note that was just opened, so typing can start at once.
+	 * Desktop only (on a phone it would raise the soft keyboard), and never away from a field the
+	 * user is in. A read-only rich note is left alone: it has no caret to place.
+	 */
+	export function focusBody() {
+		if (isMobile) return;
+		const path = loadedPath;
+		// Wait a frame: the search panel or switcher that opened the note still holds focus until it closes.
+		requestAnimationFrame(() => {
+			if (editorDisposed || path !== loadedPath) return;
+			const active = document.activeElement;
+			if (active instanceof HTMLElement && !active.closest('.editor-body')
+				&& (active.matches('input, textarea, select') || active.isContentEditable)) return;
+			if ($sourceMode) source.focus();
+			else if (editor?.isEditable) editor.commands.focus(undefined, { scrollIntoView: false });
+		});
+	}
+
 	async function editorNavigateHistory(direction: -1 | 1) {
 		const isCurrent = beginEditorNoteNavigation();
 		const vault = $appConfig?.active_vault;
@@ -4358,9 +4448,15 @@
 		if (!loadedPath) return;
 		const previous = noteScrollPositions.get(loadedPath) ?? { rich: 0, source: 0 };
 		const editorBody = editorElement?.closest('.editor-body') as HTMLElement | null;
+		const sourceSelection = source.view?.state.selection.main;
+		const richSelection = editor && !editor.isDestroyed ? editor.state.selection : null;
 		const position = $sourceMode
-			? { ...previous, source: source.view?.scrollDOM.scrollTop ?? previous.source }
-			: { ...previous, rich: editorBody?.scrollTop ?? previous.rich };
+			? { ...previous, source: source.view?.scrollDOM.scrollTop ?? previous.source,
+				sourceCaret: sourceSelection && source.view
+					? { anchor: sourceContentEnd(source.view.state.doc) - sourceSelection.anchor, head: sourceContentEnd(source.view.state.doc) - sourceSelection.head }
+					: previous.sourceCaret }
+			: { ...previous, rich: editorBody?.scrollTop ?? previous.rich,
+				richCaret: richSelection ? { anchor: richSelection.anchor, head: richSelection.head } : previous.richCaret };
 
 		// Refresh insertion order so the cap evicts the least recently viewed note.
 		noteScrollPositions.delete(loadedPath);
@@ -4452,7 +4548,16 @@
 			source.load(stripTitleH1(content));
 			if (editorBody) editorBody.scrollTop = 0;
 			tick().then(() => {
-				if (saves.isCurrentSession(loadSnapshot) && source.view) restoreNoteScroll(source.view.scrollDOM, scrollPosition?.source ?? 0, path);
+				if (!saves.isCurrentSession(loadSnapshot) || !source.view) return;
+				restoreNoteScroll(source.view.scrollDOM, scrollPosition?.source ?? 0, path);
+				const caret = scrollPosition?.sourceCaret;
+				if (caret && path === loadedPath) {
+					const doc = source.view.state.doc;
+					const end = sourceContentEnd(doc);
+					const place = (fromEnd: number) => Math.max(0, Math.min(doc.length, end - fromEnd));
+					// No scrollIntoView: the scroll position was just restored.
+					source.view.dispatch({ selection: { anchor: place(caret.anchor), head: place(caret.head) } });
+				}
 			});
 			isLoadingNote = false;
 			updateCounts();
@@ -4473,10 +4578,17 @@
 					tick().then(() => {
 						if (!saves.isCurrentSession(loadSnapshot) || path !== loadedPath) return;
 						if (editorBody) restoreNoteScroll(editorBody, scrollPosition?.rich ?? 0, path);
-						// Explicitly reset ProseMirror selection to start so TipTap's focus()
-						// (triggered by checkbox clicks etc.) doesn't scroll to the old note's cursor position.
+						// Explicitly set the ProseMirror selection, to where this note was left this session or else
+						// its start, so TipTap's focus() (triggered by checkbox clicks etc.) doesn't scroll to the
+						// old note's cursor position.
 						if (editor) {
-							const tr = editor.state.tr.setSelection(TextSelection.atStart(editor.state.doc));
+							const doc = editor.state.doc;
+							const caret = scrollPosition?.richCaret;
+							const clamp = (pos: number) => Math.max(0, Math.min(pos, doc.content.size));
+							const selection = caret
+								? TextSelection.between(doc.resolve(clamp(caret.anchor)), doc.resolve(clamp(caret.head)))
+								: TextSelection.atStart(doc);
+							const tr = editor.state.tr.setSelection(selection);
 							// No tr.scrollIntoView() - must not trigger any scroll
 							editor.view.dispatch(tr);
 						}
@@ -4773,7 +4885,8 @@
 			case 'blockquote': {
 				const blocks: string[] = [];
 				node.forEach((child: any) => {
-					const lines = serializeNode(child).replace(/\n$/, '').split('\n');
+					// A serialized list ends with a blank line, which became a stray `> ` line after it.
+					const lines = serializeNode(child).replace(/\n+$/, '').split('\n');
 					blocks.push(lines.map((l: string) => '> ' + l).join('\n'));
 				});
 				return blocks.join('\n>\n') + '\n';
@@ -4906,6 +5019,8 @@
 
 	/** A paragraph's text, kept from turning into a heading, list, quote or other block on reload. */
 	function serializeParagraphText(node: any): string {
+		const literal = literalHtmlLines(node);
+		if (literal !== null) return literal;
 		return escapeBlockStarts(serializeInline(node), (markdown) => {
 			// Nodes are reused between saves, so an unchanged paragraph is parsed back only once.
 			const known = paragraphChecks.get(node);
@@ -4916,6 +5031,29 @@
 		}, inNoteSource);
 	}
 	const paragraphChecks = new WeakMap<object, { markdown: string; reads: boolean }>();
+
+	/**
+	 * Unfenced code that opens with a tag (`<script>`, `<?xml ... ?>`, `<MyComponent>`) is read as
+	 * one HTML block and shown as plain text lines. Such a block takes no Markdown escapes, so its
+	 * lines are written exactly as they are; escaped, every save would add more backslashes.
+	 * Null for any other paragraph.
+	 */
+	function literalHtmlLines(node: any): string | null {
+		const known = literalParagraphs.get(node);
+		if (known !== undefined) return known;
+		let text = '';
+		let plain = node.childCount > 0 && node.firstChild.isText && node.firstChild.text.startsWith('<');
+		for (let index = 0; plain && index < node.childCount; index++) {
+			const child = node.child(index);
+			if (child.isText && child.marks.length === 0) text += child.text;
+			else if (child.type.name === 'hardBreak') text += '\n';
+			else plain = false;
+		}
+		const lines = plain && isLiteralHtmlBlock(mdit, text) ? text : null;
+		literalParagraphs.set(node, lines);
+		return lines;
+	}
+	const literalParagraphs = new WeakMap<object, string | null>();
 
 	function autofocus(el: HTMLElement) {
 		requestAnimationFrame(() => el.focus());
@@ -6057,7 +6195,7 @@
 			],
 			content: html,
 			editorProps: {
-				attributes: { class: 'editor-content', spellcheck: 'false' },
+				attributes: () => ({ class: 'editor-content', spellcheck: spellcheck ? 'true' : 'false' }),
 				handleDOMEvents: {
 					// Prevent focus-caused scroll jumps when clicking details toggle buttons.
 					// Pre-focusing with preventScroll means TipTap's focus() call sees
@@ -8886,7 +9024,9 @@
 		<div class="note-meta-bar">
 			<span class="note-folder" class:unfiled={!noteFolder}>
 				<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-				{#if noteFolder}
+				{#if trashPreview}
+					{$ui("ui.trash")}
+				{:else if noteFolder}
 					{#each noteFolder.split('/') as segment, i}
 						{#if i > 0}<span class="path-sep">›</span>{/if}{segment}
 					{/each}

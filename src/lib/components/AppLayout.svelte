@@ -51,7 +51,8 @@
 		notebooks,
 		rootNoteCount,
 		viewMode,
-		sortMode,
+		defaultSortMode,
+		viewSortModes,
 		groupNotesByDate,
 		tasksLayout,
 		tasksHideCompleted,
@@ -90,7 +91,7 @@
 		tabletNavHidden = hidden;
 		localStorage.setItem('helix-tablet-nav-hidden', hidden ? '1' : '0');
 	}
-	import { openVault, restoreExternalVault, loadVaultState, saveVaultState, readNote, deleteNote, createDailyNote, createBackup, getPendingOpenFile, ackPendingOpenFile, addQuickAccess, removeQuickAccess, getQuickAccess, setTheme, syncNow, setTaskDone, setTaskPriority, setTaskDue, setTaskRecur, setTaskUntil } from '$lib/api';
+	import { openVault, restoreExternalVault, loadVaultState, saveVaultState, readNote, saveNote, createNote, deleteNote, createDailyNote, createBackup, getPendingOpenFile, ackPendingOpenFile, addQuickAccess, removeQuickAccess, getQuickAccess, setTheme, syncNow, setTaskDone, setTaskPriority, setTaskDue, setTaskRecur, setTaskUntil } from '$lib/api';
 	import { darkThemes, isAndroid, isMobile as isMobileTarget, showCloseButton, showMinMaxButtons } from '$lib/platform';
 	import { openNoteWindow } from '$lib/utils/window';
 	import { normalizeStartupView, resolveStartupTarget } from '$lib/utils/startup-view';
@@ -98,6 +99,7 @@
 	import { beginNoteNavigation, isCurrentNoteNavigation, cancelNoteNavigation } from '$lib/utils/note-navigation';
 	import { registerMcpReadiness, mcpBusy } from '$lib/utils/mcp-editor';
 	import { isPathInDirectory, isTrashedNote } from '$lib/utils/paths';
+	import { isSortMode, sanitizeViewSorts } from '$lib/utils/view-sort';
 	import { get } from 'svelte/store';
 	import type { VaultState, FileEvent, NotebookEntry, NoteEntry, TaskItem, SearchResult } from '$lib/types';
 	import { completeWindowClose, cancelWindowClose } from '$lib/api';
@@ -465,6 +467,43 @@
 		}
 	}
 
+	// Android share sheet: text shared to the app becomes a new note in the vault root. (#37)
+	let sharedTextBusy = false;
+	async function importSharedText() {
+		if (!isAndroid || sharedTextBusy || !stateReady || vaultSwitchBusy || !ownerIsCurrent()) return;
+		const bridge = (window as any).Android;
+		let pending = '';
+		let shared: { subject?: string; text?: string } | null = null;
+		try {
+			pending = bridge?.getSharedText?.() || '';
+			shared = JSON.parse(pending || 'null');
+		} catch { /* bridge not ready */ }
+		const text = shared?.text?.trim();
+		if (!text) return;
+		sharedTextBusy = true;
+		try {
+			// Title: the subject sent along (browsers send the page title), else the first line or the link.
+			const firstLine = (shared?.subject?.trim() || text).split(/\r?\n/).find((line) => line.trim()) ?? '';
+			const title = firstLine.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/^[#.\s]+/, '').slice(0, 80).trim() || 'Untitled';
+			// A title taken whole from the first line is not repeated in the body.
+			const rest = text.slice(text.indexOf(firstLine) + firstLine.length).trim();
+			const body = !shared?.subject?.trim() && rest && title === firstLine.trim() ? rest : text;
+			const entry = await createNote(ownerVault!, null, title);
+			const created = await readNote(ownerVault!, entry.path);
+			await saveNote(ownerVault!, entry.path, created.meta, `${body}\n`, created.raw);
+			bridge.clearSharedText?.(pending);
+			if (!ownerIsCurrent()) return;
+			scheduleFileRefresh(true);
+			await selectNoteFromSwitcher(entry.path);
+			// Pick up a share that arrived while this one was being saved.
+			queueMicrotask(importSharedText);
+		} catch (error) {
+			console.error('Failed to save shared text:', error);
+		} finally {
+			sharedTextBusy = false;
+		}
+	}
+
 	function drainPendingOpenFiles() {
 		if (pendingOpenDrain) { pendingOpenNotification = true; return; }
 		if (vaultSwitchBusy || !stateReady || !ownerIsCurrent()) return;
@@ -530,7 +569,8 @@
 			notebook_sort_mode: $notebookSortMode,
 			notebook_order: $notebookOrder,
 			note_order: $noteOrder,
-			sort_mode: $sortMode,
+			sort_mode: $defaultSortMode,
+			view_sort_modes: $viewSortModes,
 			group_notes_by_date: $groupNotesByDate,
 			last_view_mode: $viewMode,
 			last_notebook: $activeNotebook?.relative_path ?? null,
@@ -651,6 +691,7 @@
 		taskNoteOpened = true;
 		editor?.loadNote(path, content, task);
 		if (isMobile) $mobileView = 'editor';
+		else editor?.focusBody();
 	}
 
 	async function selectNoteFromSwitcher(path: string, token = beginNavigation(), canSelect?: () => boolean): Promise<boolean> {
@@ -694,7 +735,10 @@
 		await tick();
 		if (!navigationIsCurrent(token) || !canSelect()) return false;
 		await editor?.revealSearchTarget(result.match_target, () => navigationIsCurrent(token) && canSelect());
-		return navigationIsCurrent(token) && canSelect();
+		if (!navigationIsCurrent(token) || !canSelect()) return false;
+		// Again, now that the search panel is about to close and give up the keyboard.
+		editor?.focusBody();
+		return true;
 	}
 
 	$effect(() => {
@@ -998,7 +1042,7 @@
 					$sourceMode = !$sourceMode;
 					return;
 				case 'open-new-window':
-					if ($activeNotePath && $activeNote) {
+					if (!isMobileTarget && $activeNotePath && $activeNote) {
 						openNoteWindow(ownerVault!, $activeNotePath, $activeNote.meta.title);
 					}
 					return;
@@ -1067,7 +1111,8 @@
 	});
 
 	$effect(() => {
-		$sortMode;
+		$defaultSortMode;
+		$viewSortModes;
 		$groupNotesByDate;
 		$tasksLayout;
 		$tasksHideCompleted;
@@ -1212,7 +1257,8 @@
 			$notebookSortMode = state.notebook_sort_mode === 'manual' ? 'manual' : 'alphabetical';
 			$notebookOrder = state.notebook_order ?? {};
 			$noteOrder = state.note_order ?? {};
-			if (state.sort_mode === 'created' || state.sort_mode === 'title' || state.sort_mode === 'modified' || state.sort_mode === 'custom') $sortMode = state.sort_mode;
+			if (isSortMode(state.sort_mode)) $defaultSortMode = state.sort_mode;
+			$viewSortModes = sanitizeViewSorts(state.view_sort_modes);
 			if (typeof state.group_notes_by_date === 'boolean') $groupNotesByDate = state.group_notes_by_date;
 			if (state.tasks_layout === 'calendar' || state.tasks_layout === 'list') $tasksLayout = state.tasks_layout;
 			if (typeof state.tasks_hide_completed === 'boolean') $tasksHideCompleted = state.tasks_hide_completed;
@@ -1269,6 +1315,10 @@
 		// Startup state is ready; open any queued OS request before optional sync.
 		stateReady = true;
 		drainPendingOpenFiles();
+		if (isAndroid) {
+			window.addEventListener('android-share', importSharedText);
+			void importSharedText();
+		}
 
 		// Scheduled backup: check on startup and every 5 minutes
 		checkScheduledBackup();
@@ -1334,6 +1384,7 @@
 		unlistenClose?.();
 		if (fileRefreshTimer) clearTimeout(fileRefreshTimer);
 		unlistenOpenFile?.();
+		window.removeEventListener('android-share', importSharedText);
 		removeMobileFlushListeners?.();
 		if (backupInterval) clearInterval(backupInterval);
 		if (syncInterval) clearInterval(syncInterval);

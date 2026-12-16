@@ -51,7 +51,9 @@ fn verify(secret: &str, domain: &str, nonce: &str, data: &[u8], given: &str) -> 
     }
     let Ok(bytes) = given
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|part| u8::from_str_radix(std::str::from_utf8(part).unwrap_or(""), 16))
         .collect::<Result<Vec<_>, _>>()
     else {

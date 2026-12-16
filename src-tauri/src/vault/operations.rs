@@ -23,6 +23,51 @@ fn canonicalize_path(path: &Path, label: &str) -> Result<PathBuf, String> {
     fs::canonicalize(path).map_err(|error| format!("Invalid {label}: {error}"))
 }
 
+/// Open a file for reading without following a symlink in its last component.
+///
+/// `O_NOFOLLOW` alone is not enough. Flatpak vaults live in the document portal, which reopens
+/// files through `/proc/self/fd` and, before xdg-desktop-portal 1.18.2, passes the flag along, so
+/// every such open fails with ELOOP even for a regular file. Those opens are checked by identity
+/// instead.
+pub fn open_without_following(path: &Path) -> std::io::Result<fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+        {
+            Err(refused) if refused.raw_os_error() == Some(libc::ELOOP) => {
+                open_same_file(path, refused)
+            }
+            result => result,
+        }
+    }
+    #[cfg(not(unix))]
+    fs::File::open(path)
+}
+
+/// Open `path` only if it is not a symlink and the opened file is the one that was checked.
+/// Anything else returns `refused`, the error of the `O_NOFOLLOW` open this replaces.
+#[cfg(unix)]
+fn open_same_file(path: &Path, refused: std::io::Error) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let before = fs::symlink_metadata(path)?;
+    if before.file_type().is_symlink() {
+        return Err(refused);
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let opened = file.metadata()?;
+    if opened.dev() != before.dev() || opened.ino() != before.ino() {
+        return Err(refused);
+    }
+    Ok(file)
+}
+
 fn ensure_vault_content_path(
     vault_path: &str,
     requested_path: &Path,
@@ -2123,7 +2168,16 @@ pub fn get_trash_contents(vault_path: &str) -> Result<TrashContents, String> {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         if path.is_file() && path.extension().and_then(|x| x.to_str()) == Some("md") {
-            if let Ok(note) = read_note_entry(&path, vault_root) {
+            if let Ok(mut note) = read_note_entry(&path, vault_root) {
+                // Without a frontmatter title the title comes from the file name, which in the
+                // trash carries the timestamp and id prefix. Show the original name instead.
+                let trashed = path.file_name().unwrap_or_default().to_string_lossy();
+                let original = original_trash_name(&trashed);
+                if original != trashed
+                    && note.meta.title == frontmatter::parse_note("", &trashed).0.title
+                {
+                    note.meta.title = frontmatter::parse_note("", original).0.title;
+                }
                 notes.push(note);
             }
         } else if path.is_dir() {
@@ -4094,6 +4148,30 @@ mod tests {
         assert_eq!(fields["aliases"][0].as_str(), Some("Legacy"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn identity_checked_open_reads_regular_files_and_refuses_links() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.md");
+        let link = dir.path().join("link.md");
+        fs::write(&path, "contents").unwrap();
+        symlink(&path, &link).unwrap();
+        for open in [
+            super::open_without_following as fn(&std::path::Path) -> std::io::Result<fs::File>,
+            |path| super::open_same_file(path, std::io::Error::from_raw_os_error(libc::ELOOP)),
+        ] {
+            let mut contents = String::new();
+            open(&path).unwrap().read_to_string(&mut contents).unwrap();
+            assert_eq!(contents, "contents");
+            assert_eq!(open(&link).unwrap_err().raw_os_error(), Some(libc::ELOOP));
+            assert_eq!(
+                open(&dir.path().join("missing.md")).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+    }
+
     #[test]
     fn atomic_replacement_does_not_truncate_an_open_original() {
         let vault = tempfile::tempdir().unwrap();
@@ -4453,6 +4531,28 @@ mod tests {
             load_notebook_icons(vault_path).unwrap()["Book"],
             "builtin:star"
         );
+    }
+
+    #[test]
+    fn trashed_note_without_frontmatter_title_shows_its_original_name() {
+        let vault = tempfile::tempdir().unwrap();
+        let vault_path = vault.path().to_str().unwrap();
+        super::ensure_vault_structure(vault_path).unwrap();
+        let plain = vault.path().join("Cherry Pie.md");
+        fs::write(&plain, "Just text, no frontmatter.").unwrap();
+        let titled = vault.path().join("file-name.md");
+        fs::write(&titled, "---\ntitle: Kept Title\n---\nbody").unwrap();
+        super::delete_note(vault_path, plain.to_str().unwrap()).unwrap();
+        super::delete_note(vault_path, titled.to_str().unwrap()).unwrap();
+
+        let mut titles: Vec<String> = super::get_trash_contents(vault_path)
+            .unwrap()
+            .notes
+            .into_iter()
+            .map(|note| note.meta.title)
+            .collect();
+        titles.sort();
+        assert_eq!(titles, ["Cherry Pie", "Kept Title"]);
     }
 
     #[test]

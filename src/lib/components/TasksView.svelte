@@ -20,6 +20,7 @@
 		taskDueTimePart,
 		type TaskDueFilter,
 	} from '$lib/utils/task-filter';
+	import { taskTextParts } from '$lib/utils/task-text';
 
 	let { onOpenTask = (_t: TaskItem) => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {}, onSetTaskRecur = async (_t: TaskItem, _r: string | null) => {}, onSetTaskUntil = async (_t: TaskItem, _u: string | null) => {} }: {
 		onOpenTask?: (t: TaskItem) => void;
@@ -454,7 +455,7 @@
 							</div>
 						{/if}
 					</span>
-					<span class="task-label">{t.text}</span>
+					<span class="task-label">{#each taskTextParts(t.text) as part}{#if part.link}<span class="task-wiki-link">{part.text}</span>{:else}{part.text}{/if}{/each}</span>
 					{#if t.recur}
 						<span class="task-recur" title={recurTitle(t)} aria-label={recurTitle(t)}>↻</span>
 					{/if}
@@ -745,6 +746,9 @@
 	}
 	.task-label {
 		word-break: break-word;
+	}
+	.task-row:not(.done) .task-wiki-link {
+		color: var(--accent);
 	}
 	.task-prio-wrap {
 		position: relative;

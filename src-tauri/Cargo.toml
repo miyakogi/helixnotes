@@ -1,6 +1,6 @@
 [package]
 name = "helixnotes"
-version = "1.3.8"
+version = "1.3.9"
 description = "Local markdown note-taking app"
 authors = ["HelixNotes"]
 license = "AGPL-3.0-or-later"
@@ -72,6 +72,7 @@ windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "W
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Already part of Tauri's Linux webview; named here only to reach its spell checking switch.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "2"
 

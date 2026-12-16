@@ -5,7 +5,7 @@ import { inspectMarkdown, FRONTMATTER_SCHEMA, MAX_FRONTMATTER_BYTES } from '../s
 
 const header='id: stable-legacy-id\ntitle: A title\ntags: [work, "2024", "a: b"]\npinned: false\ncreated: 2024-01-01\nmodified: 2024-01-02T10:30:00Z\n';
 test('schema stays aligned with the native known frontmatter fields',async()=>{
-  const source=await readFile(new URL('../../../src-tauri/src/vault/frontmatter.rs',import.meta.url),'utf8');
+  const source=await readFile(new URL('../../../src-tauri/crates/helix-sync/src/vault/frontmatter.rs',import.meta.url),'utf8');
   const fields=[...source.match(/struct RawFrontmatter \{([\s\S]*?)\n\}/u)[1].matchAll(/^\s+(\w+):/gmu)].map(match=>match[1]);
   assert.deepEqual(Object.keys(FRONTMATTER_SCHEMA.properties),fields);
   assert.equal(FRONTMATTER_SCHEMA.additionalProperties,true);

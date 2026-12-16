@@ -22,6 +22,9 @@
   <url type="bugtracker">https://gitlab.com/ArkHost/HelixNotes/-/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.9" type="stable" date="2026-12-15">
+      <description><p>Add per-notebook sort order, optional spellcheck and typewriter scrolling, Simplified Chinese and Japanese, and Android sharing. Fix code-note data loss, WebDAV sync behind compressing proxies, and Flatpak clipboard and template issues.</p></description>
+    </release>
     <release version="1.3.8" type="stable" date="2026-11-16">
       <description><p>Add editable Live preview, quick vault switching, native scoped MCP access, daily-note templates, AI model discovery and image input, and interface translations.</p></description>
     </release>

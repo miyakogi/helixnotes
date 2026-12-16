@@ -52,6 +52,7 @@
 	import TasksView from './TasksView.svelte';
 	import TagSuggestInput from './TagSuggestInput.svelte';
 	import TagLabel from './TagLabel.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { isMobile, isAndroid } from '$lib/platform';
 
 	let { onNoteSelected = (_path: string, _content: string, _task?: TaskItem) => {}, onNoteMoved = () => {}, onBeforeNoteSwitch = async () => true, onBeforeNoteDuplicate = async () => true, onBeforePathMutation = async () => null, onPathsMoved = async (_old: string, _next: string) => {}, onUpdateActiveNote, onTagsChanged, onRefreshTags, onNoteCreated = () => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {}, onSetTaskRecur = async (_t: TaskItem, _r: string | null) => {}, onSetTaskUntil = async (_t: TaskItem, _u: string | null) => {} }: {
@@ -767,6 +768,26 @@
 		}
 	}
 
+	// The row buttons sit right next to Restore, so a permanent delete from a row asks first.
+	// Themed in-app dialog: the native one ignores the app theme.
+	let pendingDelete = $state<{ name: string; resolve: (confirmed: boolean) => void } | null>(null);
+
+	async function confirmPermanentDelete(name: string): Promise<boolean> {
+		pendingDelete?.resolve(false);
+		const confirmed = await new Promise<boolean>(resolve => { pendingDelete = { name, resolve }; });
+		return confirmed && ownerIsCurrent();
+	}
+
+	function settlePendingDelete(confirmed: boolean) {
+		const pending = pendingDelete;
+		pendingDelete = null;
+		pending?.resolve(confirmed);
+	}
+
+	async function handleRowPermanentDelete(note: NoteEntry) {
+		if (await confirmPermanentDelete(note.meta.title)) await handlePermanentDelete(note);
+	}
+
 	async function handleRestoreNotebook(nb: TrashNotebookEntry) {
 		trashBusy = nb.path;
 		try {
@@ -782,6 +803,7 @@
 	}
 
 	async function handleDeleteNotebook(nb: TrashNotebookEntry) {
+		if (!(await confirmPermanentDelete(nb.name))) return;
 		trashBusy = nb.path;
 		try {
 			await permanentDelete(ownerVault!, nb.path);
@@ -1035,6 +1057,39 @@
 		return { x, y };
 	}
 
+	// Mobile: the WebView is edge-to-edge, so keep the menu between the system bars and let it
+	// scroll when it is taller than that. Runs again when a submenu changes its size. (#301)
+	function fitMobileMenu(node: HTMLElement) {
+		if (!isMobile) return;
+		const margin = 8;
+		const place = () => {
+			if (!contextMenu) return;
+			const probe = document.createElement('div');
+			probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+			document.body.append(probe);
+			const insets = getComputedStyle(probe);
+			const top = parseFloat(insets.paddingTop) + margin;
+			const left = parseFloat(insets.paddingLeft) + margin;
+			const bottom = window.innerHeight - parseFloat(insets.paddingBottom) - margin;
+			const right = window.innerWidth - parseFloat(insets.paddingRight) - margin;
+			probe.remove();
+			node.style.maxHeight = `${bottom - top}px`;
+			const rect = node.getBoundingClientRect();
+			contextMenu.x = Math.max(left, Math.min(contextMenu.x, right - rect.width));
+			contextMenu.y = Math.max(top, Math.min(contextMenu.y, bottom - rect.height));
+		};
+		place();
+		const observer = new ResizeObserver(place);
+		observer.observe(node);
+		window.addEventListener('resize', place);
+		return {
+			destroy() {
+				observer.disconnect();
+				window.removeEventListener('resize', place);
+			},
+		};
+	}
+
 	function onContextMenu(e: MouseEvent, note: NoteEntry) {
 		e.preventDefault();
 		const { x, y } = clampMenu(e.clientX, e.clientY);
@@ -1053,11 +1108,15 @@
 
 	function getNotebookPath(note: NoteEntry): string {
 		if ($viewMode === 'notebook') return '';
+		// Trashed notes live in .helixnotes/trash, which is not a notebook.
+		if ($viewMode === 'trash') return $ui("ui.trash");
 		const parts = note.relative_path.replace(/\.md$/, '').split('/');
 		return parts.length > 1 ? parts.slice(0, -1).join('/') : '';
 	}
 
 	function handleNoteClick(e: MouseEvent, note: NoteEntry) {
+		// A tap that lands between or beside the trash row buttons must not open the note. (#168)
+		if ((e.target as Element | null)?.closest('.trash-row-actions')) return;
 		// Mobile: if long-press just fired, ignore the click
 		if (isMobile && longPressTriggered) {
 			longPressTriggered = false;
@@ -1231,6 +1290,8 @@
 }} />
 
 <div class="note-list" class:mobile={isMobile}>
+	<!-- On mobile the app header already names the view, and Tasks has no list actions, so this row would only repeat the title. -->
+	{#if !(isMobile && $viewMode === 'tasks')}
 	<div class="list-header">
 		<span class="list-title">
 			{#if $viewMode === 'tag' && $activeTag}
@@ -1280,6 +1341,7 @@
 			{/if}
 		</div>
 	</div>
+	{/if}
 
 	{#if selectedPaths.size > 0}
 		<div class="selection-bar">
@@ -1477,6 +1539,7 @@
 					class:selected={selectedPaths.has(note.path)}
 					class:pinned={note.meta.pinned}
 					class:compact={compact}
+					class:in-trash={$viewMode === 'trash'}
 					class:qa-drag-above={$viewMode === 'quickaccess' && qaDragOver === noteIndex && qaDragFrom !== null && qaDragHalf === 'top'}
 					class:qa-drag-below={$viewMode === 'quickaccess' && qaDragOver === noteIndex && qaDragFrom !== null && qaDragHalf === 'bottom'}
 					class:note-drag-above={canCustomReorder && noteDragOver === noteIndex && noteDragFrom !== null && noteDragHalf === 'top'}
@@ -1616,7 +1679,7 @@
 						<span class="trash-row-btn" role="button" tabindex="0" onclick={(e) => { e.stopPropagation(); handleRestore(note); }} title={$ui("ui.restore")} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); handleRestore(note); } }}>
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
 						</span>
-						<span class="trash-row-btn danger" role="button" tabindex="0" onclick={(e) => { e.stopPropagation(); handlePermanentDelete(note); }} title={$ui("ui.delete_permanently")} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); handlePermanentDelete(note); } }}>
+						<span class="trash-row-btn danger" role="button" tabindex="0" onclick={(e) => { e.stopPropagation(); handleRowPermanentDelete(note); }} title={$ui("ui.delete_permanently")} onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); handleRowPermanentDelete(note); } }}>
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
 						</span>
 					</span>
@@ -1642,7 +1705,7 @@
 </div>
 
 {#if contextMenu}
-	<div class="context-menu" class:mobile={isMobile} style="left: {contextMenu.x}px; top: {contextMenu.y}px" role="group" aria-label={$ui("ui.note_actions")}>
+	<div class="context-menu" class:mobile={isMobile} style="left: {contextMenu.x}px; top: {contextMenu.y}px" role="group" aria-label={$ui("ui.note_actions")} use:fitMobileMenu>
 		{#if selectedPaths.size > 1 && selectedPaths.has(contextMenu.note.path)}
 			<!-- Batch context menu -->
 			{#if $viewMode === 'trash'}
@@ -1786,13 +1849,13 @@
 					{$ui("ui.add_to_quick_access")}
 				</button>
 			{/if}
+			{#if !isMobile}
 			<button onclick={() => { const n = contextMenu!.note; contextMenu = null; openNoteWindow(ownerVault!, n.path, n.meta.title); }}>
 				<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
 				</svg>
 				{$ui("ui.open_in_new_window")}
 			</button>
-			{#if !isMobile}
 			<button onclick={async () => { const n = contextMenu!.note; contextMenu = null; try { await revealFile(n.path); } catch (e) { console.error('Failed to reveal in file manager:', e); } }}>
 				<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -1842,6 +1905,18 @@
 			</button>
 		{/if}
 	</div>
+{/if}
+
+{#if pendingDelete}
+	<ConfirmDialog
+		title={$ui('ui.delete_permanently')}
+		message={$ui('ui.delete', { value0: pendingDelete.name })}
+		confirmLabel={$ui('ui.delete_action')}
+		cancelLabel={$ui('ui.cancel')}
+		mobile={isMobile}
+		onconfirm={() => settlePendingDelete(true)}
+		oncancel={() => settlePendingDelete(false)}
+	/>
 {/if}
 
 {#if sortMenu}
@@ -2513,6 +2588,22 @@
 	.note-list.mobile .note-item.compact {
 		padding: 10px 16px;
 		min-height: 48px;
+	}
+
+	/* Keep the text clear of the trash row buttons, which are finger-sized on mobile. */
+	.note-list.mobile .note-item.in-trash {
+		padding-right: 108px;
+	}
+
+	.note-list.mobile .trash-row-actions {
+		gap: 10px;
+	}
+
+	.note-list.mobile .trash-row-btn {
+		min-width: 42px;
+		min-height: 42px;
+		justify-content: center;
+		border-radius: 8px;
 	}
 
 	.note-list.mobile .note-title {

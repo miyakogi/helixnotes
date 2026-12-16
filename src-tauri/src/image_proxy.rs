@@ -9,6 +9,9 @@ use std::time::Duration;
 
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+/// Sent with every proxied image. An `<img>` ignores it, but an SVG (`image/svg+xml`) that is
+/// ever opened as a document, by navigation or in a frame, is sandboxed and cannot run script.
+pub const DOCUMENT_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 pub struct ImageResponse {
     pub content_type: String,
