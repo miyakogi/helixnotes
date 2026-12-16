@@ -4,7 +4,7 @@
 	import { listen } from '@tauri-apps/api/event';
 	import { getTasks } from '$lib/api';
 	import { debounce } from '$lib/utils/debounce';
-	import { tasksLayout, tasksHideCompleted, tasksOnlyFlagged, tasksSort, appConfig } from '$lib/stores/app';
+	import { tasksLayout, tasksHideCompleted, tasksOnlyFlagged, tasksSort, appConfig, taskNow } from '$lib/stores/app';
 	import { isAndroid, isMobile } from '$lib/platform';
 	import type { TaskItem, FileEvent } from '$lib/types';
 	import { isCurrentVaultEvent } from '$lib/utils/note-list-updates';
@@ -21,12 +21,13 @@
 		type TaskDueFilter,
 	} from '$lib/utils/task-filter';
 
-	let { onOpenTask = (_t: TaskItem) => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {}, onSetTaskRecur = async (_t: TaskItem, _r: string | null) => {} }: {
+	let { onOpenTask = (_t: TaskItem) => {}, onToggleTask = async (_t: TaskItem) => {}, onSetTaskPriority = async (_t: TaskItem, _p: string | null) => {}, onSetTaskDue = async (_t: TaskItem, _d: string | null) => {}, onSetTaskRecur = async (_t: TaskItem, _r: string | null) => {}, onSetTaskUntil = async (_t: TaskItem, _u: string | null) => {} }: {
 		onOpenTask?: (t: TaskItem) => void;
 		onToggleTask?: (t: TaskItem) => Promise<void>;
 		onSetTaskPriority?: (t: TaskItem, p: string | null) => Promise<void>;
 		onSetTaskDue?: (t: TaskItem, d: string | null) => Promise<void>;
 		onSetTaskRecur?: (t: TaskItem, r: string | null) => Promise<void>;
+		onSetTaskUntil?: (t: TaskItem, u: string | null) => Promise<void>;
 	} = $props();
 
 	let tasks = $state<TaskItem[]>([]);
@@ -37,6 +38,11 @@
 	let fullLoad = 0;
 	let revision = 0;
 	const noteRevisions = new Map<string, number>();
+	let today = $derived(formatLocalDate(new Date($taskNow)));
+	let nowDate = $derived(new Date($taskNow));
+	let dueFilter = $state<TaskDueFilter>('all');
+	let actionError = $state('');
+	let actionErrorTimer: ReturnType<typeof setTimeout> | null = null;
 
 	async function load() {
 		if (disposed) return;
@@ -100,19 +106,6 @@
 
 	onMount(() => {
 		void load();
-		let dayTimer: ReturnType<typeof setTimeout> | undefined;
-		const refreshDay = () => {
-			const now = new Date();
-			today = formatLocalDate(now);
-			clearTimeout(dayTimer);
-			const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-			dayTimer = setTimeout(refreshDay, nextDay.getTime() - now.getTime() + 1);
-		};
-		const resumeDay = () => {
-			if (document.visibilityState === 'visible') refreshDay();
-		};
-		refreshDay();
-		document.addEventListener('visibilitychange', resumeDay);
 		listen<FileEvent>('file-changed', ({ payload }) => handleFileChange(payload)).then((u) => {
 			if (disposed) u();
 			else unlisten = u;
@@ -121,13 +114,9 @@
 			disposed = true;
 			fullLoad += 1;
 			unlisten?.();
-			clearTimeout(dayTimer);
-			document.removeEventListener('visibilitychange', resumeDay);
+			if (actionErrorTimer) clearTimeout(actionErrorTimer);
 		};
 	});
-
-	let today = $state(formatLocalDate(new Date()));
-	let dueFilter = $state<TaskDueFilter>('all');
 
 	const prioRank: Record<string, number> = { high: 0, med: 1, low: 2 };
 	function prank(p: string | null) { return p ? (prioRank[p] ?? 3) : 3; }
@@ -142,7 +131,7 @@
 		(!$tasksHideCompleted || !t.completed)
 		&& (!$tasksOnlyFlagged || !!t.due || !!t.priority)
 		&& matchesQuery(t)
-		&& matchesTaskDueFilter(t.due, dueFilter, today, t.completed)
+		&& matchesTaskDueFilter(t.due, dueFilter, today, t.completed, nowDate)
 	));
 
 	const filtered = $derived.by(() => {
@@ -169,48 +158,140 @@
 
 	function dueClass(due: string | null, completed: boolean): string {
 		if (!due || completed) return '';
-		if (isTaskDueOverdue(due, today, completed)) return 'overdue';
+		if (isTaskDueOverdue(due, today, completed, nowDate)) return 'overdue';
 		if (taskDueDateKey(due) === today) return 'duetoday';
 		return '';
 	}
 
-	function applyDueInputs(t: TaskItem) {
-		const dateInput = document.getElementById('task-due-date') as HTMLInputElement | null;
-		const timeInput = document.getElementById('task-due-time') as HTMLInputElement | null;
-		const date = dateInput?.value ?? '';
-		if (!date) {
-			void chooseDue(t, null);
-			return;
+	function recurTitle(t: TaskItem): string {
+		if (!t.recur) return '';
+		const key: 'ui.recur_daily' | 'ui.recur_weekly' | 'ui.recur_monthly' | 'ui.recur_yearly' =
+			t.recur === 'daily' ? 'ui.recur_daily'
+			: t.recur === 'weekly' ? 'ui.recur_weekly'
+			: t.recur === 'monthly' ? 'ui.recur_monthly'
+			: 'ui.recur_yearly';
+		const label = $ui(key);
+		return t.until ? `${label} · ${$ui('ui.repeat_until')} ${t.until}` : label;
+	}
+
+	function findTask(t: TaskItem): TaskItem {
+		return tasks.find((task) => task.note_path === t.note_path && task.line === t.line) ?? t;
+	}
+
+	function reportActionError(error: unknown) {
+		actionError = error instanceof Error ? error.message : String(error ?? '');
+		if (actionErrorTimer) clearTimeout(actionErrorTimer);
+		actionErrorTimer = setTimeout(() => { actionError = ''; actionErrorTimer = null; }, 6000);
+	}
+
+	async function afterTaskChange(t: TaskItem, action: () => Promise<void>) {
+		actionError = '';
+		try {
+			await action();
+			await loadNote(t.note_path);
+		} catch (error) {
+			console.error('Failed to update task:', error);
+			reportActionError(error);
 		}
-		const time = timeInput?.value ?? '';
-		void chooseDue(t, time ? `${date}T${time}` : date);
 	}
 
 	async function toggle(t: TaskItem) {
-		await onToggleTask(t);
-		await loadNote(t.note_path);
+		const current = findTask(t);
+		await afterTaskChange(current, () => onToggleTask(current));
 	}
 
 	let prioMenuFor = $state<string | null>(null);
 	let dueMenuFor = $state<string | null>(null);
-	const rowKey = (t: TaskItem) => t.note_path + ':' + t.line + ':' + t.raw_line;
+	const taskKey = (t: TaskItem) => t.note_path + ':' + t.line;
 
 	async function choosePriority(t: TaskItem, p: string | null) {
 		prioMenuFor = null;
-		await onSetTaskPriority(t, p);
-		await loadNote(t.note_path);
+		const current = findTask(t);
+		await afterTaskChange(current, () => onSetTaskPriority(current, p));
 	}
 
 	async function chooseDue(t: TaskItem, d: string | null) {
-		dueMenuFor = null;
-		await onSetTaskDue(t, d);
-		await loadNote(t.note_path);
+		const current = findTask(t);
+		await afterTaskChange(current, () => onSetTaskDue(current, d));
 	}
 
 	async function chooseRecur(t: TaskItem, r: string | null) {
-		dueMenuFor = null;
-		await onSetTaskRecur(t, r);
-		await loadNote(t.note_path);
+		const current = findTask(t);
+		await afterTaskChange(current, () => onSetTaskRecur(current, r));
+	}
+
+	async function chooseUntil(t: TaskItem, u: string | null) {
+		const current = findTask(t);
+		await afterTaskChange(current, () => onSetTaskUntil(current, u));
+	}
+
+	function dateFromToday(days: number): string {
+		const [year, month, day] = today.split('-').map(Number);
+		return formatLocalDate(new Date(year, month - 1, day + days));
+	}
+
+	function applyQuickDue(t: TaskItem, days: number) {
+		const current = findTask(t);
+		void chooseDue(current, moveTaskDueToDate(current.due, dateFromToday(days)));
+	}
+
+	function applyDueDateChange(t: TaskItem, menu: HTMLElement | null) {
+		const current = findTask(t);
+		const date = menu?.querySelector<HTMLInputElement>('[data-due-date]')?.value ?? '';
+		if (!date) {
+			void chooseDue(current, null);
+			return;
+		}
+		const time = menu?.querySelector<HTMLInputElement>('[data-due-time]')?.value ?? '';
+		const next = time ? `${date}T${time}` : date;
+		if (next !== current.due) void chooseDue(current, next);
+	}
+
+	function applyDueTimeChange(t: TaskItem, value: string) {
+		const current = findTask(t);
+		const date = taskDueDatePart(current.due);
+		if (!date) return;
+		void chooseDue(current, value ? `${date}T${value}` : date);
+	}
+
+	function clearDueTime(t: TaskItem) {
+		const current = findTask(t);
+		const date = taskDueDatePart(current.due);
+		if (date) void chooseDue(current, date);
+	}
+
+	function applyUntilChange(t: TaskItem, value: string) {
+		const current = findTask(t);
+		void chooseUntil(current, value || null);
+	}
+
+	function clampMenu(node: HTMLElement) {
+		let frame = 0;
+		const adjust = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				node.style.transform = '';
+				const rect = node.getBoundingClientRect();
+				const scroller = node.closest('.tasks-list, .tasks-cal-pane') as HTMLElement | null;
+				const bounds = scroller?.getBoundingClientRect();
+				const left = bounds ? bounds.left : 0;
+				const top = bounds ? bounds.top : 0;
+				const right = bounds ? bounds.right : window.innerWidth;
+				const bottom = bounds ? bounds.bottom : window.innerHeight;
+				const margin = 8;
+				let dx = 0;
+				let dy = 0;
+				if (rect.right > right - margin) dx = right - margin - rect.right;
+				if (rect.left + dx < left + margin) dx = left + margin - rect.left;
+				if (rect.bottom > bottom - margin) dy = bottom - margin - rect.bottom;
+				if (rect.top + dy < top + margin) dy = top + margin - rect.top;
+				if (dx || dy) node.style.transform = `translate(${dx}px, ${dy}px)`;
+			});
+		};
+		const observer = new ResizeObserver(adjust);
+		observer.observe(node);
+		adjust();
+		return { update: adjust, destroy() { observer.disconnect(); cancelAnimationFrame(frame); } };
 	}
 
 	// ── Calendar ──
@@ -241,14 +322,21 @@
 
 	const undatedTasks = $derived(matchingTasks.filter((t) => !t.due));
 
-	function byPriority(a: TaskItem, b: TaskItem) {
+	function byAgenda(a: TaskItem, b: TaskItem) {
 		if (a.completed !== b.completed) return a.completed ? 1 : -1;
+		const aTime = taskDueTimePart(a.due);
+		const bTime = taskDueTimePart(b.due);
+		if (!!aTime !== !!bTime) return aTime ? -1 : 1;
+		if (aTime && bTime) {
+			const timeDiff = taskDueSortValue(a.due) - taskDueSortValue(b.due);
+			if (timeDiff) return timeDiff;
+		}
 		const d = prank(a.priority) - prank(b.priority);
 		return d || a.text.localeCompare(b.text);
 	}
 
 	const selectedDayTasks = $derived(
-		(selectedDate ? (tasksByDate.get(selectedDate) ?? []) : []).slice().sort(byPriority)
+		(selectedDate ? (tasksByDate.get(selectedDate) ?? []) : []).slice().sort(byAgenda)
 	);
 
 	function calDays() {
@@ -293,8 +381,8 @@
 		if (!t) return;
 		const nextDue = moveTaskDueToDate(t.due, date);
 		if (nextDue === t.due) return;
-		await onSetTaskDue(t, nextDue);
-		await loadNote(t.note_path);
+		const current = findTask(t);
+		await afterTaskChange(current, () => onSetTaskDue(current, nextDue));
 	}
 </script>
 
@@ -323,6 +411,9 @@
 			</div>
 		{/if}
 	</div>
+	{#if actionError}
+		<div class="tasks-error" role="alert">{$ui("ui.task_update_failed")}{#if actionError}: {actionError}{/if}</div>
+	{/if}
 
 	{#snippet taskRow(t: TaskItem, dragMode: boolean)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -331,13 +422,20 @@
 			class:done={t.completed}
 			class:draggable={dragMode}
 			draggable={dragMode}
-			ondragstart={(e) => { if (!dragMode) return; draggedTask = t; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', rowKey(t)); } }}
+			ondragstart={(e) => { if (!dragMode) return; draggedTask = t; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', taskKey(t)); } }}
 			ondragend={() => { draggedTask = null; dragOverDate = null; }}
 		>
-			<button class="task-check" class:checked={t.completed} onclick={(e) => { e.stopPropagation(); toggle(t); }} title={t.completed ? $ui("ui.mark_not_done") : $ui("ui.mark_done")} aria-label={$ui("ui.toggle_done")}></button>
-			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<!-- svelte-ignore a11y_click_events_have_key_events -->
-			<div class="task-main" onclick={() => onOpenTask(t)}>
+			<button class="task-check" class:checked={t.completed} onclick={(e) => { e.stopPropagation(); void toggle(t); }} title={t.completed ? $ui("ui.mark_not_done") : $ui("ui.mark_done")} aria-label={$ui("ui.toggle_done")}></button>
+			<div
+				class="task-main"
+				role="button"
+				tabindex="0"
+				onclick={() => onOpenTask(t)}
+				onkeydown={(e) => {
+					if (e.target !== e.currentTarget) return;
+					if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenTask(t); }
+				}}
+			>
 				<div class="task-line">
 					<span class="task-prio-wrap">
 						<button
@@ -345,50 +443,63 @@
 							class:set={!!t.priority}
 							title={$ui("ui.set_priority")}
 							aria-label={$ui("ui.set_priority")}
-							onclick={(e) => { e.stopPropagation(); dueMenuFor = null; prioMenuFor = prioMenuFor === rowKey(t) ? null : rowKey(t); }}
+							onclick={(e) => { e.stopPropagation(); dueMenuFor = null; prioMenuFor = prioMenuFor === taskKey(t) ? null : taskKey(t); }}
 						>{t.priority ?? '!'}</button>
-						{#if prioMenuFor === rowKey(t)}
-							<div class="prio-menu" role="menu">
-								<button class="prio-opt prio-high" onclick={(e) => { e.stopPropagation(); choosePriority(t, 'high'); }}>{$ui("ui.high")}</button>
-								<button class="prio-opt prio-med" onclick={(e) => { e.stopPropagation(); choosePriority(t, 'med'); }}>{$ui("ui.med")}</button>
-								<button class="prio-opt prio-low" onclick={(e) => { e.stopPropagation(); choosePriority(t, 'low'); }}>{$ui("ui.low")}</button>
-								<button class="prio-opt prio-clear" onclick={(e) => { e.stopPropagation(); choosePriority(t, null); }}>{$ui("ui.none")}</button>
+						{#if prioMenuFor === taskKey(t)}
+							<div class="prio-menu" role="menu" use:clampMenu>
+								<button class="prio-opt prio-high" onclick={(e) => { e.stopPropagation(); void choosePriority(t, 'high'); }}>{$ui("ui.high")}</button>
+								<button class="prio-opt prio-med" onclick={(e) => { e.stopPropagation(); void choosePriority(t, 'med'); }}>{$ui("ui.med")}</button>
+								<button class="prio-opt prio-low" onclick={(e) => { e.stopPropagation(); void choosePriority(t, 'low'); }}>{$ui("ui.low")}</button>
+								<button class="prio-opt prio-clear" onclick={(e) => { e.stopPropagation(); void choosePriority(t, null); }}>{$ui("ui.none")}</button>
 							</div>
 						{/if}
 					</span>
 					<span class="task-label">{t.text}</span>
+					{#if t.recur}
+						<span class="task-recur" title={recurTitle(t)} aria-label={recurTitle(t)}>↻</span>
+					{/if}
 					<span class="task-due-wrap">
 						<button
 							class="task-due {dueClass(t.due, t.completed)}"
 							class:set={!!t.due}
 							title={$ui("ui.set_due_date")}
 							aria-label={$ui("ui.set_due_date")}
-							onclick={(e) => { e.stopPropagation(); prioMenuFor = null; dueMenuFor = dueMenuFor === rowKey(t) ? null : rowKey(t); }}
+							onclick={(e) => { e.stopPropagation(); prioMenuFor = null; dueMenuFor = dueMenuFor === taskKey(t) ? null : taskKey(t); }}
 						>{formatTaskDue(t.due) ?? 'due'}</button>
-						{#if dueMenuFor === rowKey(t)}
-							<div class="due-menu">
+						{#if dueMenuFor === taskKey(t)}
+							<div class="due-menu" role="menu" use:clampMenu>
+								<div class="due-quick">
+									<button class="due-quick-btn" onclick={(e) => { e.stopPropagation(); applyQuickDue(t, 0); }}>{$ui("ui.today")}</button>
+									<button class="due-quick-btn" onclick={(e) => { e.stopPropagation(); applyQuickDue(t, 1); }}>{$ui("ui.tomorrow")}</button>
+									<button class="due-quick-btn" onclick={(e) => { e.stopPropagation(); applyQuickDue(t, 7); }}>{$ui("ui.next_week")}</button>
+								</div>
 								<input
-									id="task-due-date"
 									class="due-input"
+									data-due-date
 									type="date"
 									value={taskDueDatePart(t.due)}
+									aria-label={$ui("ui.due_date")}
+									title={$ui("ui.due_date")}
 									onclick={(e) => e.stopPropagation()}
-									onchange={(e) => { e.stopPropagation(); applyDueInputs(t); }}
+									onchange={(e) => { e.stopPropagation(); applyDueDateChange(t, e.currentTarget.closest('.due-menu')); }}
 								/>
 								<input
-									id="task-due-time"
 									class="due-input"
+									data-due-time
 									type="time"
 									value={taskDueTimePart(t.due)}
+									disabled={!t.due}
+									aria-label={$ui("ui.due_time")}
+									title={$ui("ui.due_time")}
 									onclick={(e) => e.stopPropagation()}
-									onchange={(e) => { e.stopPropagation(); applyDueInputs(t); }}
+									onchange={(e) => { e.stopPropagation(); applyDueTimeChange(t, e.currentTarget.value); }}
 								/>
 								<select
 									class="due-input"
 									value={t.recur ?? ''}
-									aria-label={$ui("ui.recur_none")}
+									aria-label={$ui("ui.recurrence")}
 									onclick={(e) => e.stopPropagation()}
-									onchange={(e) => { e.stopPropagation(); chooseRecur(t, (e.target as HTMLSelectElement).value || null); }}
+									onchange={(e) => { e.stopPropagation(); void chooseRecur(t, e.currentTarget.value || null); }}
 								>
 									<option value="">{$ui("ui.recur_none")}</option>
 									<option value="daily">{$ui("ui.recur_daily")}</option>
@@ -396,7 +507,26 @@
 									<option value="monthly">{$ui("ui.recur_monthly")}</option>
 									<option value="yearly">{$ui("ui.recur_yearly")}</option>
 								</select>
-								{#if t.due}<button class="prio-opt prio-clear" onclick={(e) => { e.stopPropagation(); chooseDue(t, null); }}>{$ui("ui.clear")}</button>{/if}
+								{#if t.recur}
+									<input
+										class="due-input"
+										type="date"
+										value={t.until ?? ''}
+										aria-label={$ui("ui.repeat_until")}
+										title={$ui("ui.repeat_until")}
+										onclick={(e) => e.stopPropagation()}
+										onchange={(e) => { e.stopPropagation(); applyUntilChange(t, e.currentTarget.value); }}
+									/>
+								{/if}
+								<div class="due-actions">
+									{#if t.due && taskDueTimePart(t.due)}
+										<button class="prio-opt prio-clear" onclick={(e) => { e.stopPropagation(); clearDueTime(t); }}>{$ui("ui.clear_time")}</button>
+									{/if}
+									{#if t.until}
+										<button class="prio-opt prio-clear" aria-label={`${$ui("ui.clear")}: ${$ui("ui.repeat_until")}`} title={`${$ui("ui.clear")}: ${$ui("ui.repeat_until")}`} onclick={(e) => { e.stopPropagation(); applyUntilChange(t, ''); }}>×</button>
+									{/if}
+									{#if t.due}<button class="prio-opt prio-clear" onclick={(e) => { e.stopPropagation(); void chooseDue(t, null); }}>{$ui("ui.clear")}</button>{/if}
+								</div>
 							</div>
 						{/if}
 					</span>
@@ -451,13 +581,13 @@
 					{#if selectedDayTasks.length === 0}
 						<div class="tasks-empty-sm">{$ui("ui.nothing_due")}</div>
 					{:else}
-						{#each selectedDayTasks as t (rowKey(t))}{@render taskRow(t, true)}{/each}
+						{#each selectedDayTasks as t (taskKey(t))}{@render taskRow(t, true)}{/each}
 					{/if}
 				</div>
 				{#if undatedTasks.length}
 					<div class="agenda-section">
 						<div class="agenda-head">{$ui("ui.no_due_date", { value0: undatedTasks.length })}</div>
-						{#each undatedTasks as t (rowKey(t))}{@render taskRow(t, true)}{/each}
+						{#each undatedTasks as t (taskKey(t))}{@render taskRow(t, true)}{/each}
 					</div>
 				{/if}
 			</div>
@@ -474,7 +604,7 @@
 		</div>
 	{:else}
 		<div class="tasks-list">
-			{#each filtered as t (rowKey(t))}{@render taskRow(t, false)}{/each}
+			{#each filtered as t (taskKey(t))}{@render taskRow(t, false)}{/each}
 		</div>
 	{/if}
 </div>
@@ -719,6 +849,21 @@
 		color: #f59e0b;
 		border-color: #f59e0b;
 	}
+	.task-recur {
+		font-size: 11px;
+		color: var(--accent);
+		flex-shrink: 0;
+		line-height: 1.5;
+	}
+	.tasks-error {
+		margin: 6px 10px 0;
+		padding: 6px 8px;
+		border: 1px solid #ef4444;
+		border-radius: 5px;
+		background: color-mix(in srgb, #ef4444 14%, transparent);
+		color: #ef4444;
+		font-size: 12px;
+	}
 	.due-menu {
 		position: absolute;
 		top: 100%;
@@ -728,11 +873,39 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+		min-width: 190px;
 		background: var(--bg-primary);
 		border: 1px solid var(--border-color);
 		border-radius: 6px;
 		box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
 		padding: 6px;
+	}
+	.due-quick {
+		display: flex;
+		gap: 3px;
+	}
+	.due-quick-btn {
+		flex: 1;
+		padding: 3px 5px;
+		font-size: 11px;
+		font-family: inherit;
+		border: 1px solid var(--border-color);
+		border-radius: 4px;
+		background: var(--bg-secondary);
+		color: var(--text-secondary);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+	.due-quick-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+	.due-actions {
+		display: flex;
+		gap: 2px;
+		flex-wrap: wrap;
+	}
+	.due-actions .prio-opt { padding: 3px 6px; }
+	.due-input:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 	.due-input {
 		font-family: inherit;
