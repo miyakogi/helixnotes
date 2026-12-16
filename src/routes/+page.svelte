@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { tr } from '$lib/i18n';
-	import { appConfig, vaultReady, theme, activeNotePath } from '$lib/stores/app';
-	import { getAppConfig, getTasks, openVault, restoreExternalVault, setFontSize } from '$lib/api';
+	import { appConfig, vaultReady, theme, activeNotePath, taskNow } from '$lib/stores/app';
+	import { getAppConfig, getDueTaskNotifications, openVault, restoreExternalVault, setFontSize } from '$lib/api';
 	import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 	import { collectDueTaskNotifications, formatTaskDue } from '$lib/utils/task-filter';
 	import { darkThemes, isIOS, isMobile } from '$lib/platform';
@@ -159,14 +159,20 @@
 
 	function installTaskDueNotifications() {
 		let lastCheck = Date.now();
+		let checking = false;
+		taskNow.set(lastCheck);
 		const check = async () => {
 			const now = Date.now();
+			// TasksView derives overdue/today styling from this shared tick.
+			taskNow.set(now);
 			if (!$appConfig?.task_due_notifications) {
 				lastCheck = now;
 				return;
 			}
+			if (checking) return;
+			checking = true;
 			try {
-				const tasks = await getTasks();
+				const tasks = await getDueTaskNotifications();
 				const dueTasks = collectDueTaskNotifications(tasks, lastCheck, now);
 				lastCheck = now;
 				if (!dueTasks.length) return;
@@ -180,6 +186,8 @@
 			} catch (error) {
 				console.error('Failed to check task due notifications:', error);
 				lastCheck = now;
+			} finally {
+				checking = false;
 			}
 		};
 		const timer = setInterval(() => {
@@ -377,7 +385,8 @@
 			await revealStartupWindow();
 			removeEditorZoomShortcuts = installEditorZoomShortcuts();
 			removeMouseWheel = installMouseWheelScrolling();
-			removeTaskDueNotifications = installTaskDueNotifications();
+			// Note windows share the app process; only the main window should scan and notify.
+			if (!noteWindowPath) removeTaskDueNotifications = installTaskDueNotifications();
 
 			// Auto-open last vault if available
 			if (config.active_vault) {

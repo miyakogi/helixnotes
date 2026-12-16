@@ -36,6 +36,8 @@ export const tasksLayout = writable<"list" | "calendar">("list");
 export const tasksHideCompleted = writable<boolean>(true);
 export const tasksOnlyFlagged = writable<boolean>(false);
 export const tasksSort = writable<"due" | "priority" | "note">("due");
+// Shared clock ticked by the main window's task scan so derived due states (overdue, today) stay current.
+export const taskNow = writable<number>(Date.now());
 export const sidebarCollapsed = writable(false);
 export const notelistCollapsed = writable(false);
 export const sidebarWidth = writable(220);
