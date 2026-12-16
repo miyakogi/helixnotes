@@ -1537,6 +1537,53 @@
 										<span class="toggle-knob"></span>
 									</button>
 								</label>
+								<label class="setting-toggle">
+									<span class="setting-label">
+										<span class="setting-name">{$ui("ui.smooth_scrolling")}</span>
+										<span class="setting-desc">{$ui("ui.smooth_scrolling_desc")}</span>
+									</span>
+									<button class="toggle-switch" class:on={smoothScrolling} role="switch" aria-checked={smoothScrolling} aria-label={$ui("ui.smooth_scrolling")} onclick={toggleSmoothScrolling}>
+										<span class="toggle-knob"></span>
+									</button>
+								</label>
+							</div>
+							{/if}
+
+							{#if !$platformIsMobile}
+							<div class="settings-section">
+								<h3>{$ui("ui.notifications")}</h3>
+								<label class="setting-toggle">
+									<span class="setting-label">
+										<span class="setting-name">{$ui("ui.task_due_notifications")}</span>
+										<span class="setting-desc">{$ui("ui.task_due_notifications_desc")}</span>
+									</span>
+									<button class="toggle-switch" class:on={taskDueNotifications} role="switch" aria-checked={taskDueNotifications} aria-label={$ui("ui.task_due_notifications")} onclick={toggleTaskDueNotifications}>
+										<span class="toggle-knob"></span>
+									</button>
+								</label>
+								<label class="setting-toggle">
+									<span class="setting-label">
+										<span class="setting-name">{$ui("ui.task_overdue_notifications")}</span>
+										<span class="setting-desc">{$ui("ui.task_overdue_notifications_desc")}</span>
+									</span>
+									<button class="toggle-switch" class:on={taskOverdueNotifications} role="switch" aria-checked={taskOverdueNotifications} aria-label={$ui("ui.task_overdue_notifications")} onclick={toggleTaskOverdueNotifications}>
+										<span class="toggle-knob"></span>
+									</button>
+								</label>
+								{#if taskOverdueNotifications}
+									<label class="setting-toggle">
+										<span class="setting-label">
+											<span class="setting-name">{$ui("ui.task_overdue_notification_time")}</span>
+										</span>
+										<input
+											class="setting-time-input"
+											type="time"
+											value={taskOverdueNotificationTime}
+											aria-label={$ui("ui.task_overdue_notification_time")}
+											onchange={changeTaskOverdueNotificationTime}
+										/>
+									</label>
+								{/if}
 							</div>
 							{/if}
 
@@ -2181,47 +2228,6 @@
 											<span class="toggle-knob"></span>
 										</button>
 									</label>
-									<label class="setting-toggle">
-										<span class="setting-label">
-											<span class="setting-name">{$ui("ui.smooth_scrolling")}</span>
-											<span class="setting-desc">{$ui("ui.smooth_scrolling_desc")}</span>
-										</span>
-										<button class="toggle-switch" class:on={smoothScrolling} role="switch" aria-checked={smoothScrolling} aria-label={$ui("ui.smooth_scrolling")} onclick={toggleSmoothScrolling}>
-											<span class="toggle-knob"></span>
-										</button>
-									</label>
-									<label class="setting-toggle">
-										<span class="setting-label">
-											<span class="setting-name">{$ui("ui.task_due_notifications")}</span>
-											<span class="setting-desc">{$ui("ui.task_due_notifications_desc")}</span>
-										</span>
-										<button class="toggle-switch" class:on={taskDueNotifications} role="switch" aria-checked={taskDueNotifications} aria-label={$ui("ui.task_due_notifications")} onclick={toggleTaskDueNotifications}>
-											<span class="toggle-knob"></span>
-										</button>
-									</label>
-									<label class="setting-toggle">
-										<span class="setting-label">
-											<span class="setting-name">{$ui("ui.task_overdue_notifications")}</span>
-											<span class="setting-desc">{$ui("ui.task_overdue_notifications_desc")}</span>
-										</span>
-										<button class="toggle-switch" class:on={taskOverdueNotifications} role="switch" aria-checked={taskOverdueNotifications} aria-label={$ui("ui.task_overdue_notifications")} onclick={toggleTaskOverdueNotifications}>
-											<span class="toggle-knob"></span>
-										</button>
-									</label>
-									{#if taskOverdueNotifications}
-										<label class="setting-toggle">
-											<span class="setting-label">
-												<span class="setting-name">{$ui("ui.task_overdue_notification_time")}</span>
-											</span>
-											<input
-												class="setting-time-input"
-												type="time"
-												value={taskOverdueNotificationTime}
-												aria-label={$ui("ui.task_overdue_notification_time")}
-												onchange={changeTaskOverdueNotificationTime}
-											/>
-										</label>
-									{/if}
 								{/if}
 							</div>
 

@@ -1240,6 +1240,7 @@
   "ui.task_due_notifications": "Task due notifications",
   "ui.task_due_notifications_desc": "Notify at the due time of tasks with a time of day (app must be running)",
   "ui.task_due": "Task due",
+  "ui.notifications": "Notificações",
   "ui.task_overdue_notifications": "Notificações de tarefas em atraso",
   "ui.task_overdue_notifications_desc": "Notificar uma vez por dia à hora escolhida com a lista de tarefas em atraso (a aplicação tem de estar aberta)",
   "ui.task_overdue_notification_time": "Hora da notificação",

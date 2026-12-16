@@ -1240,6 +1240,7 @@
   "ui.task_due_notifications": "Task due notifications",
   "ui.task_due_notifications_desc": "Notify at the due time of tasks with a time of day (app must be running)",
   "ui.task_due": "Task due",
+  "ui.notifications": "Уведомления",
   "ui.task_overdue_notifications": "Уведомления о просроченных задачах",
   "ui.task_overdue_notifications_desc": "Раз в день в выбранное время присылать список просроченных задач (приложение должно быть запущено)",
   "ui.task_overdue_notification_time": "Время уведомления",

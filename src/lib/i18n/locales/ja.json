@@ -682,6 +682,7 @@
   "ui.task_due_notifications": "タスク締切の通知",
   "ui.task_due_notifications_desc": "時刻付きの締切タスクが時刻になったら通知します（アプリ起動中のみ）",
   "ui.task_due": "タスクの締切",
+  "ui.notifications": "通知",
   "ui.task_overdue_notifications": "期限切れタスクの通知",
   "ui.task_overdue_notifications_desc": "指定した時刻に1日1回、期限切れタスクの一覧を通知します（アプリ起動中のみ）",
   "ui.task_overdue_notification_time": "通知時刻",
