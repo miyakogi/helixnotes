@@ -73,6 +73,7 @@
 	import { documentHeadings, sourceHeadings, activeHeadingIndex, mapDocumentHeadings, mapSourceHeadings, type OutlineHeading } from '$lib/editor/outline';
 	import { createEditorMarkdownParser, isLiteralHtmlBlock, resolveWikiLinkPath } from '$lib/editor/markdownParser';
 	import { collectUnresolvedWikiLinkPaths } from '$lib/editor/wikiLinkPaths';
+	import { rangeHasBlockedMarks, textCompletionContext } from '$lib/editor/completionContext';
 	import { parseWikiLinkQuery, rankWikiNotes, wikiLinkCreateTitleFor, WIKI_LINK_SUGGESTION_LIMIT } from '$lib/editor/wikiLinkSuggest';
 	import WikiLinkSuggestionList from './WikiLinkSuggestionList.svelte';
 	import { collectClipboardPayload, isEmptyPayload, needsNativeClipboard, withNativeClipboard, type ClipboardPastePayload } from '$lib/utils/clipboard-paste';
@@ -3128,34 +3129,19 @@
 			inlineTagSuppressAt = null;
 		}
 		inlineTagTypedByUser = false;
-		if (!editor || $sourceMode || $readOnly || !editor.isEditable || editor.view.composing) {
+		if (!editor) {
 			closeInlineTagMenu();
 			return;
 		}
-		const { state } = editor;
-		const { selection } = state;
-		if (!selection.empty) {
-			closeInlineTagMenu();
-			return;
-		}
-		const resolvedFrom = selection.$from;
-		const parent = resolvedFrom.parent;
-		if (!parent.isTextblock || parent.type.name === 'codeBlock' || parent.type.name === 'mathBlock') {
-			closeInlineTagMenu();
-			return;
-		}
-		if (resolvedFrom.marks().some((mark: any) => mark.type.name === 'code' || mark.type.name === 'wikiLink')) {
-			closeInlineTagMenu();
-			return;
-		}
-		let textBefore = '';
-		const cursorOffset = resolvedFrom.parentOffset;
-		parent.forEach((child, offset) => {
-			if (offset >= cursorOffset) return false;
-			if (child.isText) {
-				textBefore += child.text!.slice(0, Math.min(child.nodeSize, cursorOffset - offset));
-			}
+		const context = textCompletionContext(editor.state, {
+			editable: !$sourceMode && !$readOnly && editor.isEditable,
+			composing: editor.view.composing,
 		});
+		if (!context) {
+			closeInlineTagMenu();
+			return;
+		}
+		const { state, resolvedFrom, textBefore } = context;
 		const openWiki = textBefore.lastIndexOf('[[');
 		if (openWiki > textBefore.lastIndexOf(']]') && !textBefore.slice(openWiki).startsWith('[[tag/')) {
 			closeInlineTagMenu();
@@ -3177,6 +3163,10 @@
 			return;
 		}
 		const from = resolvedFrom.pos - (textBefore.length - prefix.from);
+		if (rangeHasBlockedMarks(state, from, resolvedFrom.pos)) {
+			closeInlineTagMenu();
+			return;
+		}
 		const coords = editor.view.coordsAtPos(from);
 		let x = coords.left;
 		if (x + 240 > window.innerWidth) x = window.innerWidth - 250;
@@ -3781,24 +3771,16 @@
 	function updateWikiLinkMenu() {
 		wikiLinkTypedByUser = false;
 		if (!editor || !$appConfig?.enable_wiki_links) return;
-		const { state } = editor;
-		const { selection } = state;
-		const resolvedFrom = selection.$from;
-		const parentNode = resolvedFrom.parent;
-		if (parentNode.type.name !== 'paragraph' && parentNode.type.name !== 'heading') {
+		const context = textCompletionContext(editor.state, {
+			allowedParents: ['paragraph', 'heading'],
+			editable: !$sourceMode && !$readOnly && editor.isEditable,
+			composing: editor.view.composing,
+		});
+		if (!context) {
 			closeWikiLinkMenu();
 			return;
 		}
-		// Build textBefore from the actual ProseMirror node content so positions are accurate
-		// (parentNode.textContent flattens images/atoms, causing position miscalculation)
-		let textBefore = '';
-		const cursorOffset = resolvedFrom.parentOffset;
-		parentNode.forEach((child, offset) => {
-			if (offset >= cursorOffset) return false;
-			if (child.isText) {
-				textBefore += child.text!.slice(0, Math.min(child.nodeSize, cursorOffset - offset));
-			}
-		});
+		const { state, resolvedFrom, textBefore } = context;
 		// Match [[ — also allow exactly one trailing ] so the menu stays open after
 		// the first ] of ]] is typed, letting handleTextInput catch the closing ]]
 		const match = textBefore.match(/\[\[([^\]]*)\]?$/);
@@ -3811,6 +3793,10 @@
 		const query = match[1];
 		// Calculate from as cursor position minus the matched text length ("[[query")
 		const from = resolvedFrom.pos - match[0].length;
+		if (rangeHasBlockedMarks(state, from, resolvedFrom.pos)) {
+			closeWikiLinkMenu();
+			return;
+		}
 		const coords = editor.view.coordsAtPos(from);
 		let x = coords.left;
 		if (x + 280 > window.innerWidth) x = window.innerWidth - 290;
