@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EditorSelection } from '@codemirror/state';
 import { indentMore, indentLess, moveLineDown } from '@codemirror/commands';
-import { SourceController, sourceHardBreak, sourceSearchDecoration, wrapSourceSelection } from '../src/lib/editor/source/controller.ts';
+import { SourceController, sourceEnter, sourceHardBreak, sourceSearchDecoration, wrapSourceSelection } from '../src/lib/editor/source/controller.ts';
 import { closestSearchMatch, findSourceMatches } from '../src/lib/editor/search.ts';
 
 const options = { matchCase: false, wholeWord: false };
 const run = (editor, command) => command({ state: editor.state, dispatch: (tr) => editor.dispatch(tr) });
+const viewOf = (editor) => ({
+  get state() { return editor.state; },
+  dispatch: (tr) => editor.dispatch(tr),
+});
 
 test('source edits preserve immutable save snapshots and isolate undo when another note loads', () => {
   let dirty = 0;
@@ -51,7 +55,7 @@ test('hard breaks, indentation and line moves are undoable and respect read-only
   editor.undo();
   editor.select(1);
   run(editor, indentMore);
-  assert.equal(editor.state.doc.toString(), '\tfirst\nsecond');
+  assert.equal(editor.state.doc.toString(), '    first\nsecond');
   run(editor, indentLess);
   run(editor, moveLineDown);
   assert.equal(editor.state.doc.toString(), 'second\nfirst');
@@ -99,4 +103,38 @@ test('asset representation updates do not clear edits or become their own undo s
   assert.equal(editor.state.doc.toString(), '![image](.helixnotes/attachments/image.png) user edit');
   editor.undo();
   assert.equal(editor.state.doc.toString(), '![image](.helixnotes/attachments/image.png)');
+});
+
+test('Enter in source mode keeps nested task indentation without adding spaces', () => {
+  const editor = new SourceController();
+  const before = [
+    '# December 16, 2026',
+    '',
+    '- [[HelixNotes]]を更新',
+    '    - `Ctrl+K` で入力するリンクをWikiLink形式に（昨晩の続き',
+    '        - 改善改善改善改善',
+    '        - バグ取りバグ取りバグ取りバグ取り',
+    '    - Task機能の改善・見直し',
+    '\t\t- [ ] test',
+  ].join('\n');
+  editor.load(before);
+  editor.select(before.length);
+  assert.equal(sourceEnter(viewOf(editor)), true);
+  assert.equal(
+    editor.state.doc.toString(),
+    before.replace('\t\t- [ ] test', '        - [ ] test') + '\n        - [ ] ',
+  );
+  assert.equal(editor.state.selection.main.head, editor.state.doc.length);
+});
+
+test('Enter in source mode continues task items and respects read-only mode', () => {
+  const editor = new SourceController();
+  editor.load('- [ ] テスト');
+  editor.select(editor.state.doc.length);
+  assert.equal(sourceEnter(viewOf(editor)), true);
+  assert.equal(editor.state.doc.toString(), '- [ ] テスト\n- [ ] ');
+  editor.configure(true, false);
+  const stateBefore = editor.state;
+  assert.equal(sourceEnter(viewOf(editor)), false);
+  assert.equal(editor.state, stateBefore);
 });

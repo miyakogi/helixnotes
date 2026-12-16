@@ -1,8 +1,8 @@
 import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeDesc, type Extension, type StateCommand, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, drawSelection, keymap, lineNumbers, placeholder, type DecorationSet } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
-import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language';
-import { markdown } from '@codemirror/lang-markdown';
+import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewlineAndIndent, redo, undo } from '@codemirror/commands';
+import { HighlightStyle, indentUnit, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown } from '@codemirror/lang-markdown';
 import { sourceMarkdownExtensions } from './syntax.ts';
 import { livePreview, type LivePreviewOptions } from './live-preview.ts';
 import { tags } from '@lezer/highlight';
@@ -48,6 +48,60 @@ export const sourceHardBreak: StateCommand = ({ state, dispatch }) => {
 	return true;
 };
 
+const SOURCE_TAB_SIZE = 4;
+const SOURCE_INDENT_UNIT = '    ';
+
+function expandLeadingWhitespace(whitespace: string): string {
+	let column = 0;
+	let result = '';
+	for (const char of whitespace) {
+		if (char === '\t') {
+			const width = SOURCE_TAB_SIZE - (column % SOURCE_TAB_SIZE);
+			result += ' '.repeat(width);
+			column += width;
+		} else {
+			result += char;
+			column++;
+		}
+	}
+	return result;
+}
+
+/** Mixed tab/space list lines make CodeMirror's Markdown continuation add stray spaces. */
+function leadingTabFix(state: EditorState, pos: number): { from: number; length: number; insert: string } | null {
+	const line = state.doc.lineAt(pos);
+	const leading = /^[ \t]+/.exec(line.text)?.[0] ?? '';
+	if (!leading.includes('\t')) return null;
+	type TreeNode = { name: string; parent: TreeNode | null };
+	let current = syntaxTree(state).resolveInner(pos, -1) as unknown as TreeNode | null;
+	let structural = false;
+	while (current) {
+		if (current.name === 'FencedCode' || current.name === 'CodeBlock') return null;
+		if (current.name === 'ListItem' || current.name === 'Blockquote') structural = true;
+		current = current.parent;
+	}
+	if (!structural) return null;
+	const insert = expandLeadingWhitespace(leading);
+	return insert === leading ? null : { from: line.from, length: leading.length, insert };
+}
+
+/** Enter in source mode: continue Markdown lists/blockquotes, normalizing tab-indented lines to spaces. */
+export function sourceEnter(view: EditorView): boolean {
+	if (view.state.readOnly) return false;
+	const selection = view.state.selection;
+	if (selection.ranges.length === 1 && selection.main.empty) {
+		const fix = leadingTabFix(view.state, selection.main.head);
+		if (fix) {
+			view.dispatch({
+				changes: { from: fix.from, to: fix.from + fix.length, insert: fix.insert },
+				annotations: Transaction.addToHistory.of(false),
+			});
+		}
+	}
+	if (insertNewlineContinueMarkup(view)) return true;
+	return insertNewlineAndIndent(view);
+}
+
 const sourceTheme = EditorView.theme({
 	'&': { height: '100%', color: 'var(--text-primary)', backgroundColor: 'transparent', fontSize: 'var(--editor-font-size, 14px)' },
 	'&.cm-focused': { outline: 'none' },
@@ -91,9 +145,16 @@ export class SourceController {
 	} = {}) {
 		this.onChange = onChange;
 		this.extensions = [
-			markdown({ extensions: sourceMarkdownExtensions }), history(), drawSelection(), sourceSearchDecoration, sourceTheme,
-			syntaxHighlighting(sourceSyntax), indentUnit.of('\t'), EditorState.tabSize.of(4),
-			keymap.of([{ key: 'Shift-Enter', run: sourceHardBreak }, indentWithTab, ...historyKeymap, ...defaultKeymap]),
+			markdown({ extensions: sourceMarkdownExtensions, addKeymap: false }), history(), drawSelection(), sourceSearchDecoration, sourceTheme,
+			syntaxHighlighting(sourceSyntax), indentUnit.of(SOURCE_INDENT_UNIT), EditorState.tabSize.of(SOURCE_TAB_SIZE),
+			keymap.of([
+				{ key: 'Shift-Enter', run: sourceHardBreak },
+				{ key: 'Enter', run: sourceEnter },
+				{ key: 'Backspace', run: deleteMarkupBackward },
+				indentWithTab,
+				...historyKeymap,
+				...defaultKeymap,
+			]),
 			EditorView.domEventHandlers({
 				keydown: (event, view) => {
 					if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false;
