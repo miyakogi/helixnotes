@@ -301,7 +301,6 @@
   "ui.no_matching_notes": "Nessuna nota corrispondente",
   "ui.type_to_search_notes": "Digita per cercare note...",
   "ui.create_note": "Crea nota «{value0}»",
-  "ui.new_link_candidate": "New link: \"{value0}\"",
   "ui.multiple_notes_found_choose_one": "Trovate più note, scegline una:",
   "ui.generating": "Generazione...",
   "ui.ai_result": "Risultato IA",

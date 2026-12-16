@@ -552,7 +552,6 @@
   "ui.no_matching_notes": "Подходящих заметок нет",
   "ui.type_to_search_notes": "Введите текст для поиска заметок...",
   "ui.create_note": "Создать заметку «{value0}»",
-  "ui.new_link_candidate": "New link: \"{value0}\"",
   "ui.multiple_notes_found_choose_one": "Найдено несколько заметок — выберите одну:",
   "ui.generating": "Генерация...",
   "ui.ai_result": "Ответ ИИ",

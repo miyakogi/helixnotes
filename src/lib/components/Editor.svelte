@@ -72,6 +72,8 @@
 	import { documentHeadings, sourceHeadings, activeHeadingIndex, mapDocumentHeadings, mapSourceHeadings, type OutlineHeading } from '$lib/editor/outline';
 	import { createEditorMarkdownParser, resolveWikiLinkPath } from '$lib/editor/markdownParser';
 	import { collectUnresolvedWikiLinkPaths } from '$lib/editor/wikiLinkPaths';
+	import { parseWikiLinkQuery, rankWikiNotes, wikiLinkCreateTitleFor, WIKI_LINK_SUGGESTION_LIMIT } from '$lib/editor/wikiLinkSuggest';
+	import WikiLinkSuggestionList from './WikiLinkSuggestionList.svelte';
 	import { collectClipboardPayload, isEmptyPayload, needsNativeClipboard, withNativeClipboard, type ClipboardPastePayload } from '$lib/utils/clipboard-paste';
 	import { createSingleLineClipboardSerializer } from '$lib/utils/clipboard-copy';
 	import { externalNoteReferences } from '$lib/editor/externalNote';
@@ -922,31 +924,10 @@
 	let linkModalOriginalTitle = '';
 	let linkModalOriginalAliased = false;
 	let linkSuggestIndex = $state(0);
-	let linkSuggestTitles = $state<NoteTitleEntry[]>([]);
 	let linkSuggestFiltered = $derived.by(() => {
-		const q = linkModalUrl.trim().toLowerCase();
-		if (!q || isExternalLinkInput(linkModalUrl.trim())) return [];
-		return linkSuggestTitles
-			.map((entry, index) => {
-				const title = entry.title.toLowerCase();
-				const score = title === q ? 0
-					: title.startsWith(q) ? 1
-					: title.includes(' ' + q) || title.includes('-' + q) ? 2
-					: title.includes(q) ? 3 : -1;
-				return { entry, score, index };
-			})
-			.filter(item => item.score >= 0)
-			.sort((a, b) => a.score - b.score || a.index - b.index)
-			.slice(0, 8)
-			.map(item => item.entry);
-	});
-	let linkSuggestDuplicateTitles = $derived.by(() => {
-		const counts = new Map<string, number>();
-		for (const entry of linkSuggestTitles) {
-			const key = entry.title.toLowerCase();
-			counts.set(key, (counts.get(key) ?? 0) + 1);
-		}
-		return new Set([...counts].filter(([, count]) => count > 1).map(([title]) => title));
+		const raw = linkModalUrl.trim();
+		if (raw && isExternalLinkInput(raw)) return [];
+		return rankWikiNotes(wikiLinkTitlesCache, raw, WIKI_LINK_SUGGESTION_LIMIT);
 	});
 	// A new-link candidate stays selectable even when partial matches exist.
 	let linkModalNewTitle = $derived.by(() => {
@@ -956,14 +937,7 @@
 		if (!raw) return null;
 		if (linkModalMode === 'wiki' && raw === linkModalOriginalTitle) return null;
 		if (raw.startsWith('#') || raw.startsWith('/') || /\.md$/i.test(raw) || isExternalLinkInput(raw)) return null;
-		const notes = linkModalNotes();
-		const ref = raw.split('|')[0].trim();
-		const titlePart = ref.replace(/#.*$/, '').replace(/\^.*$/, '').trim();
-		const baseTitle = (titlePart.includes('/') ? titlePart.split('/').pop()! : titlePart).trim();
-		if (!baseTitle) return null;
-		if (notes.some(entry => entry.title.toLowerCase() === baseTitle.toLowerCase())) return null;
-		if (resolveWikiLinkPath(ref, notes)) return null;
-		return baseTitle;
+		return wikiLinkCreateTitleFor(raw, wikiLinkTitlesCache);
 	});
 	let linkModalRowCount = $derived(linkSuggestFiltered.length + (linkModalNewTitle ? 1 : 0));
 	let textContextMenu = $state<{ x: number; y: number; submenuLeft: boolean } | null>(null);
@@ -2656,14 +2630,6 @@
 		});
 	});
 
-	$effect(() => {
-		if (!wikiLinkMenu || wikiLinkSelectedIndex < 0) return;
-		wikiLinkSelectedIndex; // track
-		tick().then(() => {
-			document.querySelector('.wiki-link-menu .wiki-link-item.selected')?.scrollIntoView({ block: 'nearest' });
-		});
-	});
-
 	function updateSlashMenu() {
 		const wasSlashTyped = slashTypedByUser;
 		slashTypedByUser = false;
@@ -2945,65 +2911,16 @@
 		// When disambiguating, show only the exact matches
 		if (wikiLinkDisambigEntries) return wikiLinkDisambigEntries;
 		if (!wikiLinkMenu) return wikiLinkTitlesCache;
-		let q = wikiLinkMenu.query.toLowerCase();
-		if (!q) return wikiLinkTitlesCache;
-		// Strip |alias, #heading, ^block - only use the note name part for filtering
-		const pipeIdx = q.indexOf('|');
-		if (pipeIdx >= 0) q = q.slice(0, pipeIdx);
-		q = q.replace(/#.*$/, '').replace(/\^.*$/, '').trim();
-		if (!q) return wikiLinkTitlesCache;
-		// Score: 0 = exact, 1 = starts-with, 2 = word-start, 3 = contains
-		const scored = wikiLinkTitlesCache
-			.map(entry => {
-				const t = entry.title.toLowerCase();
-				let score: number;
-				if (t === q) score = 0;
-				else if (t.startsWith(q)) score = 1;
-				else if (t.includes(' ' + q) || t.includes('-' + q)) score = 2;
-				else if (t.includes(q)) score = 3;
-				else score = -1;
-				return { entry, score };
-			})
-			.filter(x => x.score >= 0)
-			.sort((a, b) => a.score - b.score)
-			.map(x => x.entry);
-		return scored;
+		return rankWikiNotes(wikiLinkTitlesCache, wikiLinkMenu.query, Infinity);
 	});
 
-	let wikiLinkVisible = $derived(wikiLinkFiltered.slice(0, 12));
+	let wikiLinkVisible = $derived(wikiLinkFiltered.slice(0, WIKI_LINK_SUGGESTION_LIMIT));
 	// The note name typed after `[[` when no note has that title yet.
 	let wikiLinkCreateTitle = $derived.by(() => {
 		if (!wikiLinkMenu || wikiLinkDisambigEntries) return null;
-		const noteRef = wikiLinkMenu.query.split('|')[0].replace(/#.*$/, '').replace(/\^.*$/, '');
-		const title = noteRef.split('/').pop()!.trim();
-		if (!title) return null;
-		const lower = title.toLowerCase();
-		return wikiLinkTitlesCache.some(e => e.title.toLowerCase() === lower) ? null : title;
+		return wikiLinkCreateTitleFor(wikiLinkMenu.query, wikiLinkTitlesCache);
 	});
 	let wikiLinkRowCount = $derived(wikiLinkVisible.length + (wikiLinkCreateTitle ? 1 : 0));
-
-	// Set of lowercase titles that appear more than once (for disambiguation display)
-	let wikiLinkDuplicateTitles = $derived.by(() => {
-		const counts = new Map<string, number>();
-		for (const e of wikiLinkTitlesCache) {
-			const key = e.title.toLowerCase();
-			counts.set(key, (counts.get(key) ?? 0) + 1);
-		}
-		const dupes = new Set<string>();
-		for (const [key, count] of counts) {
-			if (count > 1) dupes.add(key);
-		}
-		return dupes;
-	});
-
-	function wikiLinkFolderPath(entry: NoteTitleEntry): string {
-		if (!entry.path) return '';
-		// entry.path is vault-relative (e.g. "folder/note.md"); normalize Windows backslashes.
-		const path = entry.path.replace(/\\/g, '/');
-		const parts = path.split('/');
-		// Return parent folder(s), excluding the filename
-		return parts.length > 1 ? parts.slice(0, -1).join('/') + '/' : '';
-	}
 
 	let wikiTitleRefresh: Promise<void> | null = null;
 	let wikiTitleVault: string | null = null;
@@ -3125,12 +3042,6 @@
 		wikiLinkDisambigDisplay = null;
 	}
 
-	function wikiLinkRelPath(entry: NoteTitleEntry): string | null {
-		if (!entry.path) return null;
-		// entry.path is vault-relative (e.g. "folder/note.md"); strip .md for the ref.
-		return entry.path.replace(/\\/g, '/').replace(/\.md$/, '');
-	}
-
 	// Scan the document for wiki-link marks whose visible text has been changed by
 	// the user (text ≠ stored title, and the link is not an explicit alias).
 	// Each match triggers a note rename and the mark is updated in-place.
@@ -3186,56 +3097,26 @@
 		if (isOriginCurrent(origin, true)) markEdited();
 	}
 
-	function insertWikiLink(entry: NoteTitleEntry, originalRef?: string) {
+	function insertWikiLink(entry: NoteTitleEntry, originalRef?: string, displayOverride?: string) {
 		if (!editor || !wikiLinkMenu) return;
 		const { from } = wikiLinkMenu;
 		const to = editor.state.selection.from;
-		// For ambiguous titles, use vault-relative path as the ref so it survives source-mode roundtrips
-		const displayText = entry.title;
-		let titleAttr = originalRef || entry.title;
-		if (entry.path && wikiLinkDuplicateTitles.has(entry.title.toLowerCase())) {
-			const relPath = wikiLinkRelPath(entry);
-			if (relPath) {
-				// Preserve any #heading or ^block anchors from the original ref
-				const anchor = originalRef ? originalRef.replace(/^[^#^]*/, '') : '';
-				titleAttr = relPath + anchor;
-			}
-		}
-		const transaction = replaceWithWikiLink(
-			editor.state,
-			from,
-			to,
-			displayText,
-			{ title: titleAttr, path: entry.path || '', aliased: displayText !== titleAttr },
-		);
+		const displayText = displayOverride ?? entry.title;
+		const anchor = originalRef ? /[#^].*$/.exec(originalRef)?.[0] ?? '' : '';
+		const { text, attrs } = wikiLinkAttributes(entry, wikiLinkTitlesCache, displayText, anchor);
+		const transaction = replaceWithWikiLink(editor.state, from, to, text, attrs);
 		closeWikiLinkMenu();
 		editor.view.dispatch(transaction);
 		editor.view.focus();
 	}
 
-	// Inserts the link right away, then creates the note and points the link at it.
-	async function createNoteFromWikiLinkMenu() {
-		const title = wikiLinkCreateTitle;
-		const origin = captureOrigin();
-		if (!editor || !wikiLinkMenu || !title || !canInsert(origin)) return;
-		const rawQuery = wikiLinkMenu.query;
-		const pipeIdx = rawQuery.indexOf('|');
-		const noteRef = (pipeIdx >= 0 ? rawQuery.slice(0, pipeIdx) : rawQuery).trim();
-		const display = (pipeIdx >= 0 ? rawQuery.slice(pipeIdx + 1).trim() : '') || noteRef;
-		const transaction = replaceWithWikiLink(
-			editor.state,
-			wikiLinkMenu.from,
-			editor.state.selection.from,
-			display,
-			{ title: noteRef, path: '', aliased: display !== noteRef },
-		);
-		closeWikiLinkMenu();
-		editor.view.dispatch(transaction);
-		editor.view.focus();
-		const notebookRel = origin.path!.replace(/\\/g, '/').replace(origin.vault!.replace(/\\/g, '/') + '/', '').split('/').slice(0, -1).join('/');
+	/** Create the note for an inserted unresolved wiki link and point matching marks at it. */
+	async function createWikiLinkTarget(origin: EditorOrigin, noteRef: string, title: string) {
+		if (!editor || !origin.vault || !origin.path) return;
+		const notebookRel = origin.path.replace(/\\/g, '/').replace(origin.vault.replace(/\\/g, '/') + '/', '').split('/').slice(0, -1).join('/');
 		try {
 			const { createNote } = await import('$lib/api');
-			const created = await createNote(origin.vault!, notebookRel || null, title);
+			const created = await createNote(origin.vault, notebookRel || null, title);
 			refreshWikiLinkTitles();
 			if (!editor || !isOriginCurrent(origin)) return;
 			const path = normalizeWikiPath(created.path);
@@ -3252,8 +3133,29 @@
 			editor.view.dispatch(tr);
 			ignoreNextUpdate = false;
 		} catch (e) {
-			console.error('Failed to create note from wiki-link menu:', e);
+			console.error('Failed to create note from wiki link:', e);
 		}
+	}
+
+	// Inserts the link right away, then creates the note and points the link at it.
+	async function createNoteFromWikiLinkMenu() {
+		const title = wikiLinkCreateTitle;
+		const origin = captureOrigin();
+		if (!editor || !wikiLinkMenu || !title || !canInsert(origin)) return;
+		const parsed = parseWikiLinkQuery(wikiLinkMenu.query);
+		const noteRef = parsed.reference;
+		const display = parsed.display || noteRef;
+		const transaction = replaceWithWikiLink(
+			editor.state,
+			wikiLinkMenu.from,
+			editor.state.selection.from,
+			display,
+			{ title: noteRef, path: '', aliased: display !== noteRef },
+		);
+		closeWikiLinkMenu();
+		editor.view.dispatch(transaction);
+		editor.view.focus();
+		await createWikiLinkTarget(origin, noteRef, title);
 	}
 
 	function executeWikiLinkCommand(index: number) {
@@ -3265,7 +3167,7 @@
 		if (index < 0 || index >= items.length) return;
 		if (wikiLinkDisambigEntries) {
 			// In disambiguation mode: use stored display/ref
-			insertWikiLink({ ...items[index], title: wikiLinkDisambigDisplay || items[index].title }, wikiLinkDisambigRef || undefined);
+			insertWikiLink(items[index], wikiLinkDisambigRef || undefined, wikiLinkDisambigDisplay || items[index].title);
 		} else {
 			insertWikiLink(items[index]);
 		}
@@ -3425,14 +3327,13 @@
 									// Supports Obsidian syntax: [[note|alias]], [[note#heading]], [[note^block]]
 									const rawQuery = textBefore.slice(2, -1); // strip the [[ and trailing ]
 									if (rawQuery.trim()) {
-										const pipeIdx = rawQuery.indexOf('|');
-										const noteRef = (pipeIdx >= 0 ? rawQuery.slice(0, pipeIdx) : rawQuery).trim();
-										const display = (pipeIdx >= 0 ? rawQuery.slice(pipeIdx + 1) : noteRef).trim();
-										// Strip #heading and ^block for title matching
-										const titleForLookup = noteRef.replace(/#.*$/, '').replace(/\^.*$/, '').trim();
+										const parsed = parseWikiLinkQuery(rawQuery);
+										const noteRef = parsed.reference;
+										const display = parsed.display || noteRef;
+										const titleForLookup = parsed.title;
 										const matches = wikiLinkTitlesCache.filter(e => e.title.toLowerCase() === titleForLookup.toLowerCase());
 										if (matches.length === 1) {
-											insertWikiLink({ ...matches[0], title: display }, noteRef);
+											insertWikiLink(matches[0], noteRef, display);
 										} else if (matches.length > 1) {
 											// Keep the menu open but filter to only the matching entries
 											wikiLinkMenu = { ...wikiLinkMenu!, query: titleForLookup };
@@ -6268,20 +6169,12 @@
 		linkModalOriginalAliased = false;
 	}
 
-	function linkModalNotes(): NoteTitleEntry[] {
-		return linkSuggestTitles.length ? linkSuggestTitles : wikiLinkTitlesCache;
-	}
-
 	function prepareLinkModal() {
 		const origin = captureOrigin();
 		linkOrigin = origin;
 		if (!origin.vault) return;
-		// The wiki-link cache is kept current by file events; skip a vault-wide scan when it is loaded.
-		if ($appConfig?.enable_wiki_links && wikiTitleVault === origin.vault && !wikiTitleRefresh && wikiLinkTitlesCache.length) {
-			linkSuggestTitles = [...wikiLinkTitlesCache];
-		} else getAllNoteTitles(origin.vault).then(t => {
-			if (linkModal && linkOrigin === origin && isOriginCurrent(origin)) linkSuggestTitles = t;
-		}).catch(() => {});
+		// Both suggestion surfaces share the live note-title cache.
+		void refreshWikiLinkTitles();
 		tick().then(() => {
 			if (linkModal && linkOrigin === origin && isOriginCurrent(origin)) linkModalInput?.focus();
 		});
@@ -6356,28 +6249,39 @@
 	/** Insert or retarget a wiki link from a manually typed reference. */
 	function applyManualWikiTarget(raw: string) {
 		if (!editor) return;
+		const parsed = parseWikiLinkQuery(raw);
+		if (!parsed.reference) {
+			resetLinkModal();
+			return;
+		}
 		const from = linkSelectionFrom;
 		const to = linkSelectionTo;
 		const selected = from !== to ? editor.state.doc.textBetween(from, to) : '';
-		const path = resolveWikiLinkPath(raw, linkModalNotes());
-		const display = linkModalMode === 'wiki'
-			? (linkModalOriginalAliased ? selected : raw)
-			: (selected || raw);
+		const path = resolveWikiLinkPath(parsed.reference, wikiLinkTitlesCache);
+		const display = parsed.hasAlias
+			? (parsed.display || parsed.reference)
+			: linkModalMode === 'wiki'
+				? (linkModalOriginalAliased ? selected : parsed.reference)
+				: (selected || parsed.reference);
 		const tr = replaceWithWikiLink(editor.state, from, to, display, {
-			title: raw,
+			title: parsed.reference,
 			path,
-			aliased: display !== raw,
+			aliased: display !== parsed.reference,
 		});
 		editor.view.dispatch(tr);
 		editor.view.focus();
 		resetLinkModal();
 	}
 
-	function applyNewWikiLinkCandidate() {
+	async function applyNewWikiLinkCandidate() {
 		if (!editor || !linkOrigin || !canInsert(linkOrigin) || !isOriginCurrent(linkOrigin, true)) return;
 		const raw = linkModalUrl.trim();
-		if (!raw || !linkModalNewTitle) return;
+		const title = linkModalNewTitle;
+		if (!raw || !title) return;
+		const origin = linkOrigin;
+		const parsed = parseWikiLinkQuery(raw);
 		applyManualWikiTarget(raw);
+		await createWikiLinkTarget(origin, parsed.reference, title);
 	}
 
 	function linkModalConfirm() {
@@ -6441,7 +6345,7 @@
 		const displayText = isEdit
 			? (linkModalOriginalAliased ? originalDisplay : undefined)
 			: (originalDisplay || undefined);
-		const { text, attrs } = wikiLinkAttributes(entry, linkModalNotes(), displayText, anchor);
+		const { text, attrs } = wikiLinkAttributes(entry, wikiLinkTitlesCache, displayText, anchor);
 		const tr = replaceWithWikiLink(editor.state, from, to, text, attrs);
 		editor.view.dispatch(tr);
 		editor.view.focus();
@@ -6481,6 +6385,19 @@
 		}
 		linkModalDisplayText = entry.title;
 		linkModalConfirm();
+	}
+
+	function executeLinkModalRow(index = linkSuggestIndex) {
+		if (linkModalRowCount <= 0) {
+			linkModalConfirm();
+			return;
+		}
+		const row = Math.min(Math.max(index, 0), linkModalRowCount - 1);
+		if (row >= linkSuggestFiltered.length) {
+			void applyNewWikiLinkCandidate();
+			return;
+		}
+		linkModalSelectNote(linkSuggestFiltered[row]);
 	}
 
 	function linkModalCancel() {
@@ -9895,41 +9812,18 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="wiki-link-overlay" onclick={(e) => closeFromOverlay(e, closeWikiLinkMenu)} onkeydown={(e) => closeOnEscape(e, closeWikiLinkMenu)}>
 		<div class="wiki-link-menu" style="left: {wikiLinkMenu.x}px; top: {wikiLinkMenu.y}px">
-			{#if wikiLinkRowCount === 0}
-				<div class="wiki-link-empty">
-					{wikiLinkMenu.query ? $ui("ui.no_matching_notes") : $ui("ui.type_to_search_notes")}
-				</div>
-			{:else}
-				{#each wikiLinkVisible as entry, i}
-					<button
-						class="wiki-link-item"
-						class:selected={i === wikiLinkSelectedIndex}
-						onmouseenter={() => wikiLinkSelectedIndex = i}
-						onmousedown={(e) => { e.preventDefault(); if (wikiLinkDisambigEntries) { insertWikiLink({ ...entry, title: wikiLinkDisambigDisplay || entry.title }, wikiLinkDisambigRef || undefined); } else { insertWikiLink(entry); } }}
-					>
-						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
-						<span class="wiki-link-title-col">
-							<span class="wiki-link-title">{entry.title}</span>
-							{#if wikiLinkFolderPath(entry)}
-								<span class="wiki-link-folder">{wikiLinkFolderPath(entry)}</span>
-							{/if}
-						</span>
-					</button>
-				{/each}
-				{#if wikiLinkCreateTitle}
-					<button
-						class="wiki-link-item"
-						class:selected={wikiLinkSelectedIndex === wikiLinkVisible.length}
-						onmouseenter={() => wikiLinkSelectedIndex = wikiLinkVisible.length}
-						onmousedown={(e) => { e.preventDefault(); void createNoteFromWikiLinkMenu(); }}
-					>
-						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/><path d="M12 12v6M9 15h6"/></svg>
-						<span class="wiki-link-title-col">
-							<span class="wiki-link-title">{$ui("ui.create_note", { value0: wikiLinkCreateTitle })}</span>
-						</span>
-					</button>
-				{/if}
-			{/if}
+			<WikiLinkSuggestionList
+				items={wikiLinkVisible}
+				selectedIndex={wikiLinkSelectedIndex}
+				createTitle={wikiLinkCreateTitle}
+				emptyText={wikiLinkMenu.query ? $ui("ui.no_matching_notes") : $ui("ui.type_to_search_notes")}
+				onhover={(index) => { wikiLinkSelectedIndex = index; }}
+				onselect={(entry) => {
+					if (wikiLinkDisambigEntries) insertWikiLink(entry, wikiLinkDisambigRef || undefined, wikiLinkDisambigDisplay || entry.title);
+					else insertWikiLink(entry);
+				}}
+				oncreate={() => { void createNoteFromWikiLinkMenu(); }}
+			/>
 		</div>
 	</div>
 {/if}
@@ -9939,20 +9833,13 @@
 	<div class="wiki-link-overlay" onclick={(e) => closeFromOverlay(e, () => wikiLinkNavDisambig = null)} onkeydown={(e) => closeOnEscape(e, () => wikiLinkNavDisambig = null)}>
 		<div class="wiki-link-menu" style="left: {wikiLinkNavDisambig.x}px; top: {wikiLinkNavDisambig.y}px">
 			<div class="wiki-link-disambig-header">{$ui("ui.multiple_notes_found_choose_one")}</div>
-			{#each wikiLinkNavDisambig.entries as entry, i}
-				<button
-					class="wiki-link-item"
-					class:selected={i === wikiLinkNavDisambigIndex}
-					onmouseenter={() => wikiLinkNavDisambigIndex = i}
-					onmousedown={(e) => { e.preventDefault(); navigateToWikiLinkDirect(entry); }}
-				>
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
-					<span class="wiki-link-title-col">
-						<span class="wiki-link-title">{entry.title}</span>
-						<span class="wiki-link-folder">{wikiLinkFolderPath(entry) || '(vault root)'}</span>
-					</span>
-				</button>
-			{/each}
+			<WikiLinkSuggestionList
+				items={wikiLinkNavDisambig.entries}
+				selectedIndex={wikiLinkNavDisambigIndex}
+				rootFolderLabel="(vault root)"
+				onhover={(index) => { wikiLinkNavDisambigIndex = index; }}
+				onselect={(entry) => { void navigateToWikiLinkDirect(entry); }}
+			/>
 		</div>
 	</div>
 {/if}
@@ -10124,19 +10011,14 @@
 				oninput={() => { linkSuggestIndex = 0; }}
 				onkeydown={(e) => {
 					if (linkModalRowCount > 0) {
-						if (e.key === 'ArrowDown') { e.preventDefault(); linkSuggestIndex = Math.min(linkSuggestIndex + 1, linkModalRowCount - 1); return; }
-						if (e.key === 'ArrowUp') { e.preventDefault(); linkSuggestIndex = Math.max(linkSuggestIndex - 1, 0); return; }
+						if (e.key === 'ArrowDown') { e.preventDefault(); linkSuggestIndex = (linkSuggestIndex + 1) % linkModalRowCount; return; }
+						if (e.key === 'ArrowUp') { e.preventDefault(); linkSuggestIndex = (linkSuggestIndex - 1 + linkModalRowCount) % linkModalRowCount; return; }
 					}
-					if (e.key === 'Enter') {
+					if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && linkModalRowCount > 0)) {
 						e.preventDefault();
 						// Opening a wiki link and confirming unchanged must not pick a suggestion.
-						if (linkModalMode === 'wiki' && linkModalUrl.trim() === linkModalOriginalTitle && linkSuggestIndex === 0) { linkModalConfirm(); return; }
-						if (linkModalRowCount > 0) {
-							if (linkSuggestIndex >= linkSuggestFiltered.length) { applyNewWikiLinkCandidate(); return; }
-							linkModalSelectNote(linkSuggestFiltered[linkSuggestIndex]);
-							return;
-						}
-						linkModalConfirm();
+						if (e.key === 'Enter' && linkModalMode === 'wiki' && linkModalUrl.trim() === linkModalOriginalTitle && linkSuggestIndex === 0) { linkModalConfirm(); return; }
+						executeLinkModalRow();
 						return;
 					}
 					if (e.key === 'Escape') { e.preventDefault(); linkModalCancel(); }
@@ -10145,31 +10027,14 @@
 			/>
 			{#if linkModalRowCount > 0}
 				<div class="link-suggest-list">
-					{#each linkSuggestFiltered as entry, i}
-						<button
-							class="link-suggest-item"
-							class:selected={i === linkSuggestIndex}
-							onmouseenter={() => linkSuggestIndex = i}
-							onmousedown={(e) => { e.preventDefault(); linkModalSelectNote(entry); }}
-						>
-							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
-							<span class="link-suggest-title">{entry.title}</span>
-							{#if linkSuggestDuplicateTitles.has(entry.title.toLowerCase())}
-								<span class="link-suggest-folder" title={entry.path}>{entry.path.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
-							{/if}
-						</button>
-					{/each}
-					{#if linkModalNewTitle}
-						<button
-							class="link-suggest-item"
-							class:selected={linkSuggestIndex === linkSuggestFiltered.length}
-							onmouseenter={() => linkSuggestIndex = linkSuggestFiltered.length}
-							onmousedown={(e) => { e.preventDefault(); applyNewWikiLinkCandidate(); }}
-						>
-							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/><path d="M12 12v6M9 15h6"/></svg>
-							<span class="link-suggest-title">{$ui("ui.new_link_candidate", { value0: linkModalNewTitle })}</span>
-						</button>
-					{/if}
+					<WikiLinkSuggestionList
+						items={linkSuggestFiltered}
+						selectedIndex={linkSuggestIndex}
+						createTitle={linkModalNewTitle}
+						onhover={(index) => { linkSuggestIndex = index; }}
+						onselect={(entry) => linkModalSelectNote(entry)}
+						oncreate={() => { void applyNewWikiLinkCandidate(); }}
+					/>
 				</div>
 			{/if}
 			<div class="link-modal-actions">
@@ -12936,54 +12801,6 @@
 		padding: 4px;
 	}
 
-	.link-suggest-item {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-		padding: 7px 10px;
-		border: none;
-		border-radius: 6px;
-		background: none;
-		color: var(--text-primary);
-		font-size: 13px;
-		cursor: pointer;
-		text-align: left;
-	}
-
-	.link-suggest-item:hover,
-	.link-suggest-item.selected {
-		background: var(--accent-light);
-		color: var(--accent);
-	}
-
-	.link-suggest-item svg {
-		flex-shrink: 0;
-		color: var(--text-tertiary);
-	}
-
-	.link-suggest-item:hover svg,
-	.link-suggest-item.selected svg {
-		color: var(--accent);
-	}
-
-	.link-suggest-title {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.link-suggest-folder {
-		margin-left: auto;
-		flex-shrink: 0;
-		max-width: 45%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		color: var(--text-tertiary);
-		font-size: 11px;
-	}
-
 	/* Text context menu */
 	.text-ctx-overlay {
 		position: fixed;
@@ -13868,65 +13685,6 @@
 		overflow-y: auto;
 		padding: 4px;
 		z-index: 1601;
-	}
-
-	.wiki-link-empty {
-		padding: 12px 14px;
-		font-size: 12px;
-		color: var(--text-tertiary);
-		text-align: center;
-	}
-
-	.wiki-link-item {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-		padding: 7px 10px;
-		border: none;
-		border-radius: 6px;
-		background: none;
-		color: var(--text-primary);
-		font-size: 13px;
-		cursor: pointer;
-		text-align: left;
-	}
-
-	.wiki-link-item:hover,
-	.wiki-link-item.selected {
-		background: var(--accent-light);
-		color: var(--accent);
-	}
-
-	.wiki-link-item svg {
-		flex-shrink: 0;
-		color: var(--text-tertiary);
-	}
-
-	.wiki-link-item:hover svg,
-	.wiki-link-item.selected svg {
-		color: var(--accent);
-	}
-
-	.wiki-link-title-col {
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-		min-width: 0;
-	}
-
-	.wiki-link-title {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.wiki-link-folder {
-		font-size: 11px;
-		color: var(--text-tertiary);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
 	.wiki-link-disambig-header {

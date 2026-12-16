@@ -321,7 +321,6 @@
   "ui.no_matching_notes": "一致するノートはありません",
   "ui.type_to_search_notes": "入力してノートを検索...",
   "ui.create_note": "ノート「{value0}」を作成",
-  "ui.new_link_candidate": "新規リンク「{value0}」",
   "ui.multiple_notes_found_choose_one": "複数のノートが見つかりました。1 つ選択してください:",
   "ui.generating": "生成中...",
   "ui.ai_result": "AI の結果",

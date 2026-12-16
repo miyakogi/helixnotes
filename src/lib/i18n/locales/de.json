@@ -301,7 +301,6 @@
   "ui.no_matching_notes": "Keine passenden Notizen",
   "ui.type_to_search_notes": "Zum Suchen von Notizen eingeben...",
   "ui.create_note": "Notiz „{value0}“ erstellen",
-  "ui.new_link_candidate": "New link: \"{value0}\"",
   "ui.multiple_notes_found_choose_one": "Mehrere Notizen gefunden, bitte auswählen:",
   "ui.generating": "Generierung...",
   "ui.ai_result": "KI-Ergebnis",

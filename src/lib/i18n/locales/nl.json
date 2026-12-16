@@ -301,7 +301,6 @@
   "ui.no_matching_notes": "Geen overeenkomende notities",
   "ui.type_to_search_notes": "Typ om notities te zoeken...",
   "ui.create_note": "Notitie \"{value0}\" maken",
-  "ui.new_link_candidate": "New link: \"{value0}\"",
   "ui.multiple_notes_found_choose_one": "Meerdere notities gevonden, kies er een:",
   "ui.generating": "Genereren...",
   "ui.ai_result": "AI-resultaat",
