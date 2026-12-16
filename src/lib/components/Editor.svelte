@@ -4,7 +4,7 @@
 	import { aiImageCandidates, protectAiMedia, restoreAiMedia, type AiImageCandidate } from '$lib/utils/ai-media';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
-	import { Editor, InputRule, getMarkRange } from '@tiptap/core';
+	import { Editor, getMarkRange } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
 	import TaskList from '@tiptap/extension-task-list';
 	import TaskItem from '@tiptap/extension-task-item';
@@ -64,7 +64,7 @@
 	import { findDocumentMatches, findSourceMatches, closestSearchMatch, type NoteSearchMatch, replaceableMatches } from '$lib/editor/search';
 	import { keybindings, bindingToKeys } from '$lib/keybindings';
 	import { resolveSearchTarget, visibleSearchTarget } from '$lib/editor/search-target';
-	import { convertListNode, convertTypedListItemToTask, type MixedListName } from '$lib/editor/mixedLists';
+	import { convertListNode, createTaskListInputRule, mixedListBackspaceTransaction, nearestListItemName, type MixedListName } from '$lib/editor/mixedLists';
 	import { clearFormatting } from '$lib/editor/clearFormatting';
 	import { toolbarLabels, resolveToolbarLayout, groupToolbarButtons, moveToolbarButton, toolbarLayoutPreference, type ToolbarButtonId, type ToolbarArea, type ResolvedToolbarLayout } from '$lib/editor/toolbar';
 	import { buildCodeCopyDecorations, buildTaskMetaDecorations, focusedPlaceholderDecorations } from '$lib/editor/decorations';
@@ -132,34 +132,40 @@
 	const LARGE_DOC_CHARS = 100_000;
 	let isLargeDoc = $state(false);
 	let editor: Editor | null = null;
-	const MixedListShortcuts = Extension.create({
-		name: 'mixedListShortcuts',
+	const ListKeyboardShortcuts = Extension.create({
+		name: 'listKeyboardShortcuts',
 		priority: 1000,
 		addKeyboardShortcuts() {
+			const runTab = (sink: boolean) => ({ editor }: { editor: Editor }) => {
+				const itemName = nearestListItemName(editor.state);
+				if (!itemName) return false;
+				if (sink) editor.commands.sinkListItem(itemName);
+				else editor.commands.liftListItem(itemName);
+				// Consume Tab even when sinking is impossible so the browser cannot
+				// insert a tab character or move focus out of the editor.
+				return true;
+			};
+			const backspace = ({ editor }: { editor: Editor }) => {
+				const tr = mixedListBackspaceTransaction(editor.state);
+				if (!tr) return false;
+				if (editor.commands.undoInputRule()) return true;
+				editor.view.dispatch(tr);
+				return true;
+			};
 			return {
 				'Mod-Shift-8': () => toggleBulletList(),
 				'Mod-Shift-9': () => toggleTaskList(),
+				Tab: runTab(true),
+				'Shift-Tab': runTab(false),
+				Backspace: backspace,
+				'Mod-Backspace': backspace,
 			};
 		},
 	});
 	const TaskListMarkdownInput = Extension.create({
 		name: 'taskListMarkdownInput',
 		addInputRules() {
-			return [
-				new InputRule({
-					find: /^[ \t]*\[([ xX]?)\][ \t]$/,
-					handler: ({ state, range, match }) => {
-						convertTypedListItemToTask(
-							state.schema,
-							state.doc,
-							state.tr,
-							range.from,
-							range.to,
-							(match[1] ?? '').toLowerCase() === 'x',
-						);
-					},
-				}),
-			];
+			return [createTaskListInputRule()];
 		},
 	});
 	// Word and email clients give copied <p> tags their own paragraph style (extra line and
@@ -5901,7 +5907,7 @@
 			editable: !$readOnly,
 			extensions: [
 				CopyLineSpacing,
-				MixedListShortcuts,
+				ListKeyboardShortcuts,
 				ProgressiveLoadGuard,
 				StaleLinkMarks,
 				EditorStarterKit.configure({ code: { HTMLAttributes: { style: 'white-space: pre-wrap' } }, codeBlock: false, link: false, underline: false }),
@@ -12331,14 +12337,14 @@
 		padding-left: 0;
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li) {
 		display: flex;
 		align-items: flex-start;
 		gap: 8px;
 		margin: 4px 0;
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li.task-target-reveal) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li.task-target-reveal) {
 		border-radius: 6px;
 		animation: task-target-flash 2.2s ease-out;
 	}
@@ -12354,20 +12360,20 @@
 
 
 	@media (prefers-reduced-motion: reduce) {
-		:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li.task-target-reveal) {
+		:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li.task-target-reveal) {
 			animation: none;
 			background: color-mix(in srgb, var(--accent) 24%, var(--bg-editor));
 		}
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li label) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li > label) {
 		display: flex;
 		align-items: center;
 		margin-top: 4px;
 		flex-shrink: 0;
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li label input[type="checkbox"]) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li > label input[type="checkbox"]) {
 		appearance: none;
 		-webkit-appearance: none;
 		width: 16px;
@@ -12381,12 +12387,12 @@
 		transition: background 0.15s, border-color 0.15s;
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li[data-checked="true"] label input[type="checkbox"]) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li[data-checked="true"] > label input[type="checkbox"]) {
 		background: var(--accent);
 		border-color: var(--accent);
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li[data-checked="true"] label input[type="checkbox"]::after) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li[data-checked="true"] > label input[type="checkbox"]::after) {
 		content: '';
 		position: absolute;
 		left: 3px;
@@ -12398,11 +12404,11 @@
 		transform: rotate(45deg);
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li label input[type="checkbox"]:hover) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li > label input[type="checkbox"]:hover) {
 		border-color: var(--accent);
 	}
 
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li > div) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li > div) {
 		flex: 1;
 		min-width: 0;
 	}
@@ -12410,7 +12416,7 @@
 	/* Strike through only the direct paragraph content of a checked task item.
 	   Using > p instead of > div prevents text-decoration from bleeding into
 	   nested task lists, since CSS text-decoration cannot be cancelled by descendants. */
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li[data-checked="true"] > div > p) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li[data-checked="true"] > div > p) {
 		text-decoration: line-through;
 		color: var(--text-tertiary);
 	}
@@ -12773,7 +12779,7 @@
 	}
 
 	/* Show placeholder on the paragraph inside task item content div */
-	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] li > div > p.is-empty::before) {
+	:global(.tiptap-wrapper .tiptap ul[data-type="taskList"] > li > div > p.is-empty::before) {
 		content: attr(data-placeholder);
 		color: var(--text-tertiary);
 		pointer-events: none;
