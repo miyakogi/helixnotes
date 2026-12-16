@@ -1248,6 +1248,7 @@
   "mcp.applying": "MCP による編集を適用中…",
   "mcp.chooseVault": "保管庫を選択",
   "ui.backlinks": "バックリンク",
+  "ui.unlinked_mentions": "未リンクの言及",
   "ui.close_backlinks": "バックリンクを閉じる",
   "ui.resize_backlinks": "バックリンクのサイズを変更",
   "ui.no_backlinks": "バックリンクはまだありません。",

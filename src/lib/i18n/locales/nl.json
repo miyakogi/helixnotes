@@ -1225,6 +1225,7 @@
   "mcp.applying": "MCP-wijziging toepassen…",
   "mcp.chooseVault": "Kluis kiezen",
   "ui.backlinks": "Backlinks",
+  "ui.unlinked_mentions": "Niet-gelinkte vermeldingen",
   "ui.close_backlinks": "Close backlinks",
   "ui.resize_backlinks": "Resize backlinks",
   "ui.no_backlinks": "No backlinks yet.",

@@ -226,6 +226,7 @@ export interface BacklinkMention {
   link_text: string;
   after: string;
   occurrence: number;
+  unlinked?: boolean;
 }
 
 export interface BacklinkNote {
@@ -236,6 +237,7 @@ export interface BacklinkNote {
 
 export interface BacklinksData {
   notes: BacklinkNote[];
+  unlinked_notes?: BacklinkNote[];
 }
 
 export interface SearchMatch {

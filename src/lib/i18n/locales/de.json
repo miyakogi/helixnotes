@@ -1225,6 +1225,7 @@
   "mcp.applying": "MCP-Änderung wird angewendet…",
   "mcp.chooseVault": "Tresor auswählen",
   "ui.backlinks": "Backlinks",
+  "ui.unlinked_mentions": "Nicht verlinkte Erwähnungen",
   "ui.close_backlinks": "Close backlinks",
   "ui.resize_backlinks": "Resize backlinks",
   "ui.no_backlinks": "No backlinks yet.",

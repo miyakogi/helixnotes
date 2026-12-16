@@ -1225,6 +1225,7 @@
   "mcp.applying": "Применяется изменение через MCP…",
   "mcp.chooseVault": "Выбрать хранилище",
   "ui.backlinks": "Backlinks",
+  "ui.unlinked_mentions": "Упоминания без ссылок",
   "ui.close_backlinks": "Close backlinks",
   "ui.resize_backlinks": "Resize backlinks",
   "ui.no_backlinks": "No backlinks yet.",

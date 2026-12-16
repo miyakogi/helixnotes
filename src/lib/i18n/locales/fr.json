@@ -1225,6 +1225,7 @@
   "mcp.applying": "Application d’une modification MCP…",
   "mcp.chooseVault": "Choisir un coffre",
   "ui.backlinks": "Backlinks",
+  "ui.unlinked_mentions": "Mentions non liées",
   "ui.close_backlinks": "Close backlinks",
   "ui.resize_backlinks": "Resize backlinks",
   "ui.no_backlinks": "No backlinks yet.",

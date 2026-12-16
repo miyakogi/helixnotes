@@ -1526,6 +1526,7 @@ struct ScannedNote {
     canonical_path: String,
     title: String,
     links: Vec<WikiLinkOccurrence>,
+    body: Option<String>,
 }
 
 /// Wiki-link occurrences in `body`, in order, with `|alias`, `#heading` and `^block`
@@ -1606,7 +1607,7 @@ mod graph_link_tests {
     }
 }
 
-fn scan_vault_notes(vault_path: &str) -> Result<Vec<ScannedNote>, String> {
+fn scan_vault_notes(vault_path: &str, include_body: bool) -> Result<Vec<ScannedNote>, String> {
     use rayon::prelude::*;
     use std::collections::HashSet;
 
@@ -1666,11 +1667,13 @@ fn scan_vault_notes(vault_path: &str) -> Result<Vec<ScannedNote>, String> {
                     .to_string_lossy()
                     .to_string()
             });
+            let links = extract_wiki_link_occurrences(&raw);
             ScannedNote {
                 path: path.to_string_lossy().to_string(),
                 canonical_path: canonical_path.clone(),
                 title,
-                links: extract_wiki_link_occurrences(&raw),
+                links,
+                body: include_body.then_some(raw),
             }
         })
         .collect();
@@ -1703,7 +1706,7 @@ fn scan_graph_data(vault_path: &str) -> Result<crate::types::GraphData, String> 
     use std::collections::HashMap;
 
     let vault = std::path::Path::new(vault_path);
-    let notes = scan_vault_notes(vault_path)?;
+    let notes = scan_vault_notes(vault_path, false)?;
 
     // Pass 1: collect ALL notes as nodes (no title deduplication - every note must appear)
     let mut graph_nodes = Vec::with_capacity(notes.len());
@@ -1909,24 +1912,19 @@ fn occurrence_is_in_body(body: &str, occurrence: &WikiLinkOccurrence) -> bool {
         && body.is_char_boundary(occurrence.end)
 }
 
-fn build_backlink_mention(
+fn build_backlink_mention_from_range(
     body: &str,
-    occurrence: &WikiLinkOccurrence,
+    start: usize,
+    end: usize,
+    link_text: &str,
     occurrence_index: usize,
 ) -> PendingMention {
-    let line_start = body[..occurrence.start]
-        .rfind('\n')
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    let line_end = body[occurrence.end..]
+    let line_start = body[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line_end = body[end..]
         .find('\n')
-        .map(|i| occurrence.end + i)
+        .map(|i| end + i)
         .unwrap_or(body.len());
-    let line = body[..occurrence.start]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
+    let line = body[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
 
     let mut before = String::new();
     if line_start > 0 {
@@ -1935,10 +1933,10 @@ fn build_backlink_mention(
         before.push_str(&body[previous_start..previous_end]);
         before.push('\n');
     }
-    before.push_str(&body[line_start..occurrence.start]);
+    before.push_str(&body[line_start..start]);
 
     let mut after = String::new();
-    after.push_str(&body[occurrence.end..line_end]);
+    after.push_str(&body[end..line_end]);
     if line_end < body.len() {
         let next_start = line_end + 1;
         let next_end = body[next_start..]
@@ -1953,10 +1951,88 @@ fn build_backlink_mention(
     PendingMention {
         line,
         before,
-        link_text: occurrence.display.clone(),
+        link_text: link_text.to_string(),
         after,
         occurrence: occurrence_index,
     }
+}
+
+fn build_backlink_mention(
+    body: &str,
+    occurrence: &WikiLinkOccurrence,
+    occurrence_index: usize,
+) -> PendingMention {
+    build_backlink_mention_from_range(
+        body,
+        occurrence.start,
+        occurrence.end,
+        &occurrence.display,
+        occurrence_index,
+    )
+}
+
+fn finish_backlink_mentions(
+    mut pending: Vec<PendingMention>,
+    unlinked: bool,
+) -> Vec<crate::types::BacklinkMention> {
+    pending.sort_by_key(|mention| mention.line);
+    pending.dedup_by_key(|mention| mention.line);
+    pending
+        .into_iter()
+        .map(|pending| crate::types::BacklinkMention {
+            line: pending.line,
+            before: pending.before,
+            link_text: pending.link_text,
+            after: pending.after,
+            occurrence: pending.occurrence,
+            unlinked,
+        })
+        .collect()
+}
+
+fn is_ascii_word_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+fn respects_title_boundaries(body: &str, start: usize, end: usize, title: &str) -> bool {
+    let requires_before = title.chars().next().is_some_and(is_ascii_word_char);
+    if requires_before
+        && body[..start]
+            .chars()
+            .next_back()
+            .is_some_and(is_ascii_word_char)
+    {
+        return false;
+    }
+    let requires_after = title.chars().last().is_some_and(is_ascii_word_char);
+    if requires_after && body[end..].chars().next().is_some_and(is_ascii_word_char) {
+        return false;
+    }
+    true
+}
+
+/// Byte ranges of every complete `[[...]]` wiki-link in `body`, including tag references.
+fn wiki_link_ranges(body: &str) -> Vec<(usize, usize)> {
+    let bytes = body.as_bytes();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'[' && bytes[index + 1] == b'[' {
+            let start = index;
+            let mut scan = index + 2;
+            while scan + 1 < bytes.len() && !(bytes[scan] == b']' && bytes[scan + 1] == b']') {
+                scan += 1;
+            }
+            if scan + 1 < bytes.len() {
+                ranges.push((start, scan + 2));
+                index = scan + 2;
+                continue;
+            }
+            break;
+        }
+        index += 1;
+    }
+    ranges
 }
 
 fn scan_backlinks(
@@ -1983,7 +2059,7 @@ fn scan_backlinks(
     }
     let target_canonical = target_canonical.to_string_lossy().to_string();
 
-    let notes = scan_vault_notes(vault_path)?;
+    let notes = scan_vault_notes(vault_path, true)?;
     let mut title_to_idxs: HashMap<String, Vec<usize>> = HashMap::new();
     let mut relpath_to_idx: HashMap<String, usize> = HashMap::new();
     let mut target_idx = None;
@@ -2008,90 +2084,151 @@ fn scan_backlinks(
     let target_idx =
         target_idx.ok_or_else(|| "Note is not part of the active vault".to_string())?;
 
+    let target_title = notes[target_idx].title.trim().to_string();
+    let title_pattern = if target_title.is_empty() {
+        None
+    } else {
+        regex::RegexBuilder::new(&regex::escape(&target_title))
+            .case_insensitive(true)
+            .build()
+            .ok()
+    };
+
     let mut result = Vec::new();
+    let mut unlinked_result = Vec::new();
     for (source_idx, note) in notes.iter().enumerate() {
         if source_idx == target_idx {
             continue;
         }
-        let has_resolving_link = note.links.iter().any(|occurrence| {
+        let body = note.body.as_deref().unwrap_or_default();
+        let has_raw_target_link = note.links.iter().any(|occurrence| {
             resolve_link_targets(&occurrence.target, &title_to_idxs, &relpath_to_idx)
                 .contains(&target_idx)
         });
-        if !has_resolving_link {
+        let title_matches_present = title_pattern
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(body));
+        if !has_raw_target_link && !title_matches_present {
             continue;
         }
-        let body = std::fs::read_to_string(&note.path).unwrap_or_default();
-        let frontmatter_end = frontmatter_end(&body);
-        let fence_ranges = fenced_code_ranges(&body);
-        let inline_ranges = inline_code_ranges(&body);
-        let excluded = |occurrence: &WikiLinkOccurrence| {
-            !occurrence_is_in_body(&body, occurrence)
-                || occurrence.start < frontmatter_end
-                || fence_ranges
-                    .iter()
-                    .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
-                || inline_ranges
-                    .iter()
-                    .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
-        };
+        let frontmatter_end = frontmatter_end(body);
+        let fence_ranges = fenced_code_ranges(body);
+        let inline_ranges = inline_code_ranges(body);
 
-        let mut display_counts: HashMap<String, usize> = HashMap::new();
-        let mut ranks: Vec<Option<usize>> = Vec::with_capacity(note.links.len());
-        for occurrence in &note.links {
-            if excluded(occurrence) {
-                ranks.push(None);
-                continue;
+        let mut linked_pending = Vec::new();
+        if has_raw_target_link {
+            let excluded = |occurrence: &WikiLinkOccurrence| {
+                !occurrence_is_in_body(body, occurrence)
+                    || occurrence.start < frontmatter_end
+                    || fence_ranges
+                        .iter()
+                        .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
+                    || inline_ranges
+                        .iter()
+                        .any(|(start, end)| occurrence.start >= *start && occurrence.start < *end)
+            };
+
+            let mut display_counts: HashMap<String, usize> = HashMap::new();
+            let mut ranks: Vec<Option<usize>> = Vec::with_capacity(note.links.len());
+            for occurrence in &note.links {
+                if excluded(occurrence) {
+                    ranks.push(None);
+                    continue;
+                }
+                let next = display_counts
+                    .entry(occurrence.display.clone())
+                    .or_insert(0);
+                ranks.push(Some(*next));
+                *next += 1;
             }
-            let next = display_counts
-                .entry(occurrence.display.clone())
-                .or_insert(0);
-            ranks.push(Some(*next));
-            *next += 1;
+
+            for (occurrence, rank) in note.links.iter().zip(ranks.iter()) {
+                let Some(rank) = *rank else { continue };
+                if !resolve_link_targets(&occurrence.target, &title_to_idxs, &relpath_to_idx)
+                    .contains(&target_idx)
+                {
+                    continue;
+                }
+                linked_pending.push(build_backlink_mention(body, occurrence, rank));
+            }
         }
 
+        let linked_mentions = finish_backlink_mentions(linked_pending, false);
+        if !linked_mentions.is_empty() {
+            result.push(crate::types::BacklinkNote {
+                source_path: note.path.clone(),
+                source_title: note.title.clone(),
+                mentions: linked_mentions,
+            });
+            continue;
+        }
+
+        if !title_matches_present {
+            continue;
+        }
+        let Some(pattern) = &title_pattern else {
+            continue;
+        };
+        let wiki_ranges = wiki_link_ranges(body);
+        let overlaps = |start: usize, end: usize, ranges: &[(usize, usize)]| {
+            ranges
+                .iter()
+                .any(|(range_start, range_end)| start < *range_end && end > *range_start)
+        };
+        let mut text_counts: HashMap<String, usize> = HashMap::new();
         let mut pending = Vec::new();
-        for (occurrence, rank) in note.links.iter().zip(ranks.iter()) {
-            let Some(rank) = *rank else { continue };
-            if !resolve_link_targets(&occurrence.target, &title_to_idxs, &relpath_to_idx)
-                .contains(&target_idx)
+        for matched in pattern.find_iter(body) {
+            let start = matched.start();
+            let end = matched.end();
+            if start < frontmatter_end
+                || overlaps(start, end, &fence_ranges)
+                || overlaps(start, end, &inline_ranges)
+                || overlaps(start, end, &wiki_ranges)
+                || !respects_title_boundaries(body, start, end, &target_title)
             {
                 continue;
             }
-            pending.push(build_backlink_mention(&body, occurrence, rank));
+            let matched_text = matched.as_str();
+            let occurrence = {
+                let next = text_counts.entry(matched_text.to_string()).or_insert(0);
+                let occurrence = *next;
+                *next += 1;
+                occurrence
+            };
+            pending.push(build_backlink_mention_from_range(
+                body,
+                start,
+                end,
+                matched_text,
+                occurrence,
+            ));
         }
-
-        pending.sort_by_key(|mention| mention.line);
-        pending.dedup_by_key(|mention| mention.line);
-        if pending.is_empty() {
+        let mentions = finish_backlink_mentions(pending, true);
+        if mentions.is_empty() {
             continue;
         }
-
-        let mentions = pending
-            .into_iter()
-            .map(|pending| crate::types::BacklinkMention {
-                line: pending.line,
-                before: pending.before,
-                link_text: pending.link_text,
-                after: pending.after,
-                occurrence: pending.occurrence,
-            })
-            .collect();
-
-        result.push(crate::types::BacklinkNote {
+        unlinked_result.push(crate::types::BacklinkNote {
             source_path: note.path.clone(),
             source_title: note.title.clone(),
             mentions,
         });
     }
 
-    result.sort_by(|left, right| {
-        left.source_title
-            .to_lowercase()
-            .cmp(&right.source_title.to_lowercase())
-            .then_with(|| left.source_path.cmp(&right.source_path))
-    });
+    let sort_notes = |notes: &mut Vec<crate::types::BacklinkNote>| {
+        notes.sort_by(|left, right| {
+            left.source_title
+                .to_lowercase()
+                .cmp(&right.source_title.to_lowercase())
+                .then_with(|| left.source_path.cmp(&right.source_path))
+        });
+    };
+    sort_notes(&mut result);
+    sort_notes(&mut unlinked_result);
 
-    Ok(crate::types::BacklinksData { notes: result })
+    Ok(crate::types::BacklinksData {
+        notes: result,
+        unlinked_notes: unlinked_result,
+    })
 }
 
 /// Fast title extraction from frontmatter without full YAML parsing.
@@ -2735,6 +2872,265 @@ mod backlink_scan_tests {
             .map(|mention| mention.line)
             .collect();
         assert_eq!(lines, [5, 10]);
+    }
+
+    #[test]
+    fn unlinked_mentions_match_case_insensitively_and_keep_body_casing() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(
+            &vault.join("Target.md"),
+            "---\ntitle: Target\n---\nTarget mentions itself.\n",
+        );
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\n---\nSee target and TARGET on one line.\nThen TARGET again.\n",
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(data.notes.is_empty());
+        assert_eq!(data.unlinked_notes.len(), 1);
+        let source = &data.unlinked_notes[0];
+        assert_eq!(source.source_title, "Source");
+        assert_eq!(source.mentions.len(), 2);
+        assert_eq!(source.mentions[0].line, 4);
+        assert_eq!(source.mentions[0].link_text, "target");
+        assert_eq!(source.mentions[0].occurrence, 0);
+        assert!(source.mentions[0].unlinked);
+        assert_eq!(source.mentions[1].line, 5);
+        assert_eq!(source.mentions[1].link_text, "TARGET");
+        assert_eq!(source.mentions[1].occurrence, 1);
+        assert!(source.mentions[1].unlinked);
+    }
+
+    #[test]
+    fn unlinked_mentions_handle_japanese_titles_and_unicode_offsets() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: 設計メモ\n---\n");
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: 振り返り\n---\n昨日の設計メモを確認した。\n",
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(data.unlinked_notes.len(), 1);
+        let mention = &data.unlinked_notes[0].mentions[0];
+        assert_eq!(mention.line, 4);
+        assert_eq!(mention.link_text, "設計メモ");
+        assert!(mention.before.contains("昨日の"));
+        assert!(mention.after.contains("を確認した。"));
+        assert!(mention.unlinked);
+    }
+
+    #[test]
+    fn unlinked_mentions_skip_frontmatter_code_and_wiki_links() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\nrelated: Target\n---\n```\nTarget in fence\n```\nInline `Target` code.\n[[Other|Target]] and [[Target Note]] stay excluded.\nVisible TARGET mention.\n",
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        let source = data
+            .unlinked_notes
+            .iter()
+            .find(|note| note.source_title == "Source")
+            .unwrap();
+        assert_eq!(source.mentions.len(), 1);
+        assert_eq!(source.mentions[0].line, 10);
+        assert_eq!(source.mentions[0].link_text, "TARGET");
+        assert!(source.mentions[0].unlinked);
+    }
+
+    #[test]
+    fn unlinked_mentions_keep_linked_notes_separate_and_skip_self() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(
+            &vault.join("Target.md"),
+            "---\ntitle: Target\n---\nBody mentions Target but self is skipped.\n",
+        );
+        write(
+            &vault.join("Linked.md"),
+            "---\ntitle: Linked\n---\nThis note says Target plainly and links [[Target]].\n",
+        );
+        write(
+            &vault.join("Plain.md"),
+            "---\ntitle: Plain\n---\nThis note only says Target.\n",
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(data.notes.len(), 1);
+        assert_eq!(data.notes[0].source_title, "Linked");
+        assert_eq!(data.notes[0].mentions.len(), 1);
+        assert!(!data.notes[0].mentions[0].unlinked);
+
+        assert_eq!(data.unlinked_notes.len(), 1);
+        assert_eq!(data.unlinked_notes[0].source_title, "Plain");
+        assert_eq!(data.unlinked_notes[0].mentions.len(), 1);
+        assert!(data.unlinked_notes[0].mentions[0].unlinked);
+    }
+
+    #[test]
+    fn excluded_links_do_not_make_a_note_linked() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Target.md"), "---\ntitle: Target\n---\n");
+        write(
+            &vault.join("Inline.md"),
+            "---\ntitle: Inline\n---\n`[[Target]]` and Target plain.\n",
+        );
+        write(
+            &vault.join("Front.md"),
+            "---\ntitle: Front\nrelated: \"[[Target]]\"\n---\nPlain Target after frontmatter.\n",
+        );
+        write(
+            &vault.join("Fence.md"),
+            "---\ntitle: Fence\n---\n```\n[[Target]]\n```\nPlain Target after fence.\n",
+        );
+
+        let data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Target.md").to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(data.notes.is_empty());
+        assert_eq!(data.unlinked_notes.len(), 3);
+        for title in ["Inline", "Front", "Fence"] {
+            let note = data
+                .unlinked_notes
+                .iter()
+                .find(|note| note.source_title == title)
+                .unwrap();
+            assert_eq!(note.mentions.len(), 1, "{title}");
+            assert_eq!(note.mentions[0].link_text, "Target", "{title}");
+            assert!(note.mentions[0].unlinked, "{title}");
+        }
+        let inline = data
+            .unlinked_notes
+            .iter()
+            .find(|note| note.source_title == "Inline")
+            .unwrap();
+        assert_eq!(inline.mentions[0].line, 4);
+        let front = data
+            .unlinked_notes
+            .iter()
+            .find(|note| note.source_title == "Front")
+            .unwrap();
+        assert_eq!(front.mentions[0].line, 5);
+        let fence = data
+            .unlinked_notes
+            .iter()
+            .find(|note| note.source_title == "Fence")
+            .unwrap();
+        assert_eq!(fence.mentions[0].line, 7);
+    }
+
+    #[test]
+    fn unlinked_titles_with_regex_special_characters_are_matched_literally() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        let titles = [
+            ("One.md", "C++ (notes)"),
+            ("Two.md", "a.b"),
+            ("Three.md", "[x]"),
+        ];
+        for (file, title) in titles {
+            write(&vault.join(file), &format!("---\ntitle: {title}\n---\n"));
+        }
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\n---\nUse C++ (notes), a.b, and [x] here.\n",
+        );
+
+        for (file, title) in titles {
+            let data = scan_backlinks(vault.to_str().unwrap(), vault.join(file).to_str().unwrap())
+                .unwrap();
+            let source = data
+                .unlinked_notes
+                .iter()
+                .find(|note| note.source_title == "Source")
+                .unwrap();
+            assert_eq!(source.mentions.len(), 1, "{title}");
+            assert_eq!(source.mentions[0].link_text, title);
+        }
+    }
+
+    #[test]
+    fn unlinked_empty_or_whitespace_titles_are_skipped() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Empty.md"), "---\ntitle: \"\"\n---\n");
+        write(&vault.join("Blank.md"), "---\ntitle: \"   \"\n---\n");
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\n---\nPlain Source body.\n",
+        );
+
+        for file in ["Empty.md", "Blank.md"] {
+            let data = scan_backlinks(vault.to_str().unwrap(), vault.join(file).to_str().unwrap())
+                .unwrap();
+            assert!(data.unlinked_notes.is_empty(), "{file}");
+        }
+    }
+
+    #[test]
+    fn unlinked_mentions_require_ascii_word_boundaries_but_allow_japanese_adjacency() {
+        let parent = tempfile::tempdir().unwrap();
+        let vault = parent.path().join("vault");
+        write(&vault.join("Note.md"), "---\ntitle: Note\n---\n");
+        write(&vault.join("Kernel.md"), "---\ntitle: Linux Kernel\n---\n");
+        write(
+            &vault.join("Source.md"),
+            "---\ntitle: Source\n---\nnotebook\nNote here\nnote_2\nLinux Kernelを使う。\n",
+        );
+
+        let note_data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Note.md").to_str().unwrap(),
+        )
+        .unwrap();
+        let note_source = note_data
+            .unlinked_notes
+            .iter()
+            .find(|note| note.source_title == "Source")
+            .unwrap();
+        assert_eq!(note_source.mentions.len(), 1);
+        assert_eq!(note_source.mentions[0].line, 5);
+        assert_eq!(note_source.mentions[0].link_text, "Note");
+
+        let kernel_data = scan_backlinks(
+            vault.to_str().unwrap(),
+            vault.join("Kernel.md").to_str().unwrap(),
+        )
+        .unwrap();
+        let kernel_source = kernel_data
+            .unlinked_notes
+            .iter()
+            .find(|note| note.source_title == "Source")
+            .unwrap();
+        assert_eq!(kernel_source.mentions.len(), 1);
+        assert_eq!(kernel_source.mentions[0].link_text, "Linux Kernel");
+        assert!(kernel_source.mentions[0].after.contains("を使う。"));
     }
 
     #[test]

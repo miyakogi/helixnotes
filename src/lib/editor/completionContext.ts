@@ -1,7 +1,6 @@
 import type { ResolvedPos } from '@tiptap/pm/model';
 import type { EditorState } from '@tiptap/pm/state';
-
-const DEFAULT_BLOCKED_MARKS = ['code', 'wikiLink'] as const;
+import { isLiteralBlock, isLiteralMarkName, LITERAL_MARK_NAMES } from './literalContext.ts';
 
 export interface TextCompletionOptions {
   /** Restrict which textblock parents can host this completion. */
@@ -24,14 +23,13 @@ function hasBlockedActiveMark(
   resolvedFrom: ResolvedPos,
   blockedMarks: readonly string[],
 ): boolean {
-  const isBlocked = (mark: { type: { name: string } }) => blockedMarks.includes(mark.type.name);
+  const isBlocked = (mark: { type: { name: string } }) => isLiteralMarkName(mark.type.name, blockedMarks);
   return (state.storedMarks ?? []).some(isBlocked) || resolvedFrom.marks().some(isBlocked);
 }
 
 function inLiteralBlock(resolvedFrom: ResolvedPos): boolean {
   for (let depth = resolvedFrom.depth; depth > 0; depth--) {
-    const node = resolvedFrom.node(depth);
-    if (node.type.name === 'codeBlock' || node.type.name === 'mathBlock' || node.type.spec.code) return true;
+    if (isLiteralBlock(resolvedFrom.node(depth))) return true;
   }
   return false;
 }
@@ -46,7 +44,7 @@ export function textCompletionContext(
 ): TextCompletionContext | null {
   const {
     allowedParents,
-    blockedMarks = DEFAULT_BLOCKED_MARKS,
+    blockedMarks = LITERAL_MARK_NAMES,
     editable = true,
     composing = false,
   } = options;
@@ -73,7 +71,7 @@ export function rangeHasBlockedMarks(
   state: EditorState,
   from: number,
   to: number,
-  blockedMarks: readonly string[] = DEFAULT_BLOCKED_MARKS,
+  blockedMarks: readonly string[] = LITERAL_MARK_NAMES,
 ): boolean {
   if (to <= from) return false;
   for (const name of blockedMarks) {

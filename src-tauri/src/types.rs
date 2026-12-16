@@ -669,6 +669,8 @@ pub struct GraphEdge {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BacklinksData {
     pub notes: Vec<BacklinkNote>,
+    #[serde(default)]
+    pub unlinked_notes: Vec<BacklinkNote>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -685,6 +687,8 @@ pub struct BacklinkMention {
     pub link_text: String,
     pub after: String,
     pub occurrence: usize,
+    #[serde(default)]
+    pub unlinked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

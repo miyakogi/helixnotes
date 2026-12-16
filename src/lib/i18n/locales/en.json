@@ -1248,6 +1248,7 @@
   "mcp.applying": "Applying an MCP edit…",
   "mcp.chooseVault": "Choose vault",
   "ui.backlinks": "Backlinks",
+  "ui.unlinked_mentions": "Unlinked mentions",
   "ui.close_backlinks": "Close backlinks",
   "ui.resize_backlinks": "Resize backlinks",
   "ui.no_backlinks": "No backlinks yet.",

@@ -33,6 +33,7 @@
 	let expandedMentions = $state<string[]>([]);
 
 	const notes = $derived(sortBacklinkNotes(data?.notes ?? []));
+	const unlinkedNotes = $derived(sortBacklinkNotes(data?.unlinked_notes ?? []));
 
 	$effect(() => {
 		vaultPath;
@@ -108,6 +109,43 @@
 	}
 </script>
 
+{#snippet noteCard(note: BacklinkNote)}
+	<section class="backlink-note">
+		<button
+			class="backlink-title"
+			type="button"
+			onclick={() => onnavigate(note.source_path, note.source_title)}
+			title={$ui('ui.backlinks_open_source')}
+		>
+			{note.source_title}
+		</button>
+		{#each visibleBacklinkMentions(note, noteExpanded(note.source_path)) as mention}
+			<button
+				class="backlink-mention"
+				type="button"
+				onclick={() => onnavigate(note.source_path, note.source_title, mention)}
+			>
+				<span class="backlink-context" class:clamped={snippetIsLong(mention) && !mentionExpanded(note, mention)}>
+					{mention.before}<mark>{mention.link_text}</mark>{mention.after}
+				</span>
+				<span class="backlink-meta">{$ui('ui.backlinks_line', { value0: mention.line })}</span>
+			</button>
+			{#if snippetIsLong(mention)}
+				<button class="backlink-more" type="button" onclick={() => toggleMention(note, mention)}>
+					{mentionExpanded(note, mention) ? $ui('ui.backlinks_show_less') : $ui('ui.backlinks_show_more')}
+				</button>
+			{/if}
+		{/each}
+		{#if hiddenBacklinkMentionCount(note) > 0}
+			<button class="backlink-more" type="button" onclick={() => toggleNote(note.source_path)}>
+				{noteExpanded(note.source_path)
+					? $ui('ui.backlinks_show_less')
+					: $ui('ui.backlinks_more', { value0: hiddenBacklinkMentionCount(note) })}
+			</button>
+		{/if}
+	</section>
+{/snippet}
+
 <aside id={id} class="backlinks-panel" style="width: {width}px" aria-label={$ui('ui.backlinks')} aria-busy={loading}>
 	<div class="backlinks-header">
 		<h3>{$ui('ui.backlinks')}</h3>
@@ -147,46 +185,25 @@
 		</div>
 	{:else if loading && !data}
 		<div class="backlinks-state">{$ui('ui.backlinks_loading')}</div>
-	{:else if notes.length === 0}
+	{:else if notes.length === 0 && unlinkedNotes.length === 0}
 		<div class="backlinks-state">{$ui('ui.no_backlinks')}</div>
 	{:else}
 		<div class="backlinks-list">
-			{#each notes as note (note.source_path)}
-				<section class="backlink-note">
-					<button
-						class="backlink-title"
-						type="button"
-						onclick={() => onnavigate(note.source_path, note.source_title)}
-						title={$ui('ui.backlinks_open_source')}
-					>
-						{note.source_title}
-					</button>
-					{#each visibleBacklinkMentions(note, noteExpanded(note.source_path)) as mention}
-						<button
-							class="backlink-mention"
-							type="button"
-							onclick={() => onnavigate(note.source_path, note.source_title, mention)}
-						>
-							<span class="backlink-context" class:clamped={snippetIsLong(mention) && !mentionExpanded(note, mention)}>
-								{mention.before}<mark>{mention.link_text}</mark>{mention.after}
-							</span>
-							<span class="backlink-meta">{$ui('ui.backlinks_line', { value0: mention.line })}</span>
-						</button>
-						{#if snippetIsLong(mention)}
-							<button class="backlink-more" type="button" onclick={() => toggleMention(note, mention)}>
-								{mentionExpanded(note, mention) ? $ui('ui.backlinks_show_less') : $ui('ui.backlinks_show_more')}
-							</button>
-						{/if}
+			{#if notes.length > 0}
+				<div class="backlinks-group">
+					{#each notes as note (note.source_path)}
+						{@render noteCard(note)}
 					{/each}
-					{#if hiddenBacklinkMentionCount(note) > 0}
-						<button class="backlink-more" type="button" onclick={() => toggleNote(note.source_path)}>
-							{noteExpanded(note.source_path)
-								? $ui('ui.backlinks_show_less')
-								: $ui('ui.backlinks_more', { value0: hiddenBacklinkMentionCount(note) })}
-						</button>
-					{/if}
-				</section>
-			{/each}
+				</div>
+			{/if}
+			{#if unlinkedNotes.length > 0}
+				<div class="backlinks-group">
+					<h4 class="backlinks-section-title">{$ui('ui.unlinked_mentions')}</h4>
+					{#each unlinkedNotes as note (note.source_path)}
+						{@render noteCard(note)}
+					{/each}
+				</div>
+			{/if}
 		</div>
 	{/if}
 	{#if loading && data}
@@ -255,6 +272,22 @@
 		min-height: 0;
 		overflow-y: auto;
 		padding: 6px 0 12px;
+	}
+
+	.backlinks-section-title {
+		margin: 0;
+		padding: 8px 14px 2px;
+		font-size: 0.76em;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--text-tertiary);
+	}
+
+	.backlinks-group + .backlinks-group .backlinks-section-title {
+		margin-top: 4px;
+		padding-top: 10px;
+		border-top: 1px solid var(--border-light);
 	}
 
 	.backlink-note {

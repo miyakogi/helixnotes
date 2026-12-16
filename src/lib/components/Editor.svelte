@@ -88,7 +88,7 @@
 	import { assetSourceToMarkdown, assetUrlToLocalPath, encodeMarkdownPath, resolveFileReference, noteAssetRoot, isTrashedNote } from '$lib/utils/paths';
 	import GraphView from './GraphView.svelte';
 	import BacklinksPanel from './BacklinksPanel.svelte';
-	import { resizeBacklinksWidth, pickBacklinkMatch, findSourceWikiLinkMatches } from '$lib/utils/backlinks';
+	import { resizeBacklinksWidth, pickBacklinkMatch, findSourceWikiLinkMatches, findSourceUnlinkedBacklinkMatches, findRichTextUnlinkedBacklinkMatches } from '$lib/utils/backlinks';
 	import TagSuggestInput from './TagSuggestInput.svelte';
 	import TagLabel from './TagLabel.svelte';
 	import InlineTagSuggestionList from './InlineTagSuggestionList.svelte';
@@ -412,7 +412,9 @@
 		if ($sourceMode) {
 			if (!source.view) return false;
 			const text = source.state.doc.toString();
-			const matches = findSourceWikiLinkMatches(text, mention.link_text);
+			const matches = mention.unlinked
+				? findSourceUnlinkedBacklinkMatches(text, mention.link_text)
+				: findSourceWikiLinkMatches(text, mention.link_text);
 			if (!matches.length) {
 				showBacklinkNotFound();
 				return false;
@@ -433,12 +435,16 @@
 		if (!currentEditor || currentEditor.isDestroyed) return false;
 		const view = currentEditor.view;
 		const matches: { from: number; to: number }[] = [];
-		view.state.doc.descendants((node, pos) => {
-			if (!node.isText || node.text !== mention.link_text) return true;
-			if (!node.marks.some((mark) => mark.type.name === 'wikiLink')) return true;
-			matches.push({ from: pos, to: pos + node.text.length });
-			return false;
-		});
+		if (mention.unlinked) {
+			matches.push(...findRichTextUnlinkedBacklinkMatches(view.state.doc, mention.link_text));
+		} else {
+			view.state.doc.descendants((node, pos) => {
+				if (!node.isText || node.text !== mention.link_text) return true;
+				if (!node.marks.some((mark) => mark.type.name === 'wikiLink')) return true;
+				matches.push({ from: pos, to: pos + node.text.length });
+				return false;
+			});
+		}
 		if (!matches.length) {
 			showBacklinkNotFound();
 			return false;

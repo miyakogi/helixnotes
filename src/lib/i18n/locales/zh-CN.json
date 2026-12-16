@@ -1225,6 +1225,7 @@
   "mcp.applying": "正在应用 MCP 编辑…",
   "mcp.chooseVault": "选择仓库",
   "ui.backlinks": "Backlinks",
+  "ui.unlinked_mentions": "未链接的提及",
   "ui.close_backlinks": "Close backlinks",
   "ui.resize_backlinks": "Resize backlinks",
   "ui.no_backlinks": "No backlinks yet.",
