@@ -1,5 +1,7 @@
 # HelixNotes
 
+> **Fork-specific changes:** This personal fork tracks upstream [HelixNotes](https://gitlab.com/ArkHost/HelixNotes) and adds extra features. See [Fork-specific changes](docs/fork-changes.md) for details.
+
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://gitlab.com/ArkHost/HelixNotes/-/blob/main/LICENSE)
 [![Latest Release](https://img.shields.io/badge/release-v1.3.9-green)](https://gitlab.com/ArkHost/HelixNotes/-/releases/v1.3.9)
 [![Website](https://img.shields.io/badge/web-helixnotes.com-purple)](https://helixnotes.com)
