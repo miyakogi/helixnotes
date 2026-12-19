@@ -24,6 +24,7 @@ use uuid::Uuid;
 pub struct McpRuntime<R: tauri::Runtime = tauri::Wry> {
     core: Result<Arc<Core<R>>, String>,
 }
+type WallClock = Arc<dyn Fn() -> i64 + Send + Sync>;
 pub(super) struct Core<R: tauri::Runtime = tauri::Wry> {
     app: tauri::AppHandle<R>,
     directory: PathBuf,
@@ -31,7 +32,7 @@ pub(super) struct Core<R: tauri::Runtime = tauri::Wry> {
     listener: tokio::sync::Mutex<Option<bridge::Listener>>,
     pending: Mutex<HashMap<String, Pending>>,
     nonces: Mutex<Vec<(String, Instant)>>,
-    clock: (i64, Instant),
+    clock: WallClock,
 }
 struct Pending {
     expected: HashSet<String>,
@@ -113,7 +114,7 @@ impl<R: tauri::Runtime> McpRuntime<R> {
                 listener: tokio::sync::Mutex::new(None),
                 pending: Mutex::new(HashMap::new()),
                 nonces: Mutex::new(vec![]),
-                clock: (chrono::Utc::now().timestamp(), Instant::now()),
+                clock: Arc::new(|| chrono::Utc::now().timestamp()),
             }))
         })();
         if let Ok(core) = &core {

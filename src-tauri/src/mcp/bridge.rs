@@ -171,7 +171,7 @@ async fn handle<R: tauri::Runtime>(
         ));
     }
     let (id, time, nonce, given) = (parts[0], parts[1], parts[2], parts[3]);
-    let now = core.clock.0 + core.clock.1.elapsed().as_secs() as i64;
+    let now = (core.clock)();
     if time
         .parse::<i64>()
         .ok()
@@ -179,7 +179,7 @@ async fn handle<R: tauri::Runtime>(
     {
         return Ok(deny(
             StatusCode::UNAUTHORIZED,
-            "MCP clock changed. Restart HelixNotes and reconnect.",
+            "MCP request timestamp is outside the allowed window. Check the system clock and retry.",
         ));
     }
     {

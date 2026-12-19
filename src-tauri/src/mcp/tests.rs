@@ -20,6 +20,9 @@ impl Drop for Fixture {
     }
 }
 fn fixture() -> Fixture {
+    fixture_with_clock(Arc::new(|| chrono::Utc::now().timestamp()))
+}
+fn fixture_with_clock(clock: WallClock) -> Fixture {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("notes");
     let path = root.to_string_lossy().into_owned();
@@ -51,7 +54,7 @@ fn fixture() -> Fixture {
         listener: tokio::sync::Mutex::new(None),
         pending: Mutex::new(HashMap::new()),
         nonces: Mutex::new(vec![]),
-        clock: (chrono::Utc::now().timestamp(), Instant::now()),
+        clock,
     });
     app.manage(McpRuntime {
         core: Ok(core.clone()),
@@ -261,6 +264,49 @@ async fn a_failed_connection_file_stage_leaves_access_off_and_stops_the_listener
     assert!(f.app.state::<AppState>().config.lock().unwrap().vaults[0]
         .mcp_grant_id
         .is_none());
+}
+
+#[tokio::test]
+async fn authorization_tracks_wall_clock_after_system_sleep_and_rejects_stale_timestamps() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let wall = Arc::new(AtomicI64::new(chrono::Utc::now().timestamp() - 3600));
+    let f = fixture_with_clock(Arc::new({
+        let wall = wall.clone();
+        move || wall.load(Ordering::SeqCst)
+    }));
+    let connection = connection(&f, Access::Read).await;
+    let started = wall.load(Ordering::SeqCst);
+    // Suspend/resume advances wall time while monotonic time stands still.
+    let resumed = started + 3600;
+    wall.store(resumed, Ordering::SeqCst);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let send = |timestamp: i64| {
+        let nonce = format!(
+            "{}:{}:{}",
+            connection.id,
+            timestamp,
+            uuid::Uuid::new_v4().simple()
+        );
+        let body = serde_json::to_vec(&json!({"action":"health","args":{}})).unwrap();
+        let auth = format!(
+            "Helix {nonce}:{}",
+            bridge::signature(&connection.secret, "request", &nonce, &body)
+        );
+        client
+            .post(&connection.endpoint)
+            .header("Content-Type", "application/json")
+            .header("Authorization", auth)
+            .body(body)
+            .send()
+    };
+    assert_eq!(
+        send(resumed).await.unwrap().status(),
+        reqwest::StatusCode::OK
+    );
+    assert_eq!(
+        send(started).await.unwrap().status(),
+        reqwest::StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
